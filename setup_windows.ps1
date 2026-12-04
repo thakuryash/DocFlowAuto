@@ -5,19 +5,25 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
+# 3.12 is preferred. 3.10 and 3.11 are accepted because the Windows wheels
+# exist and the code does not use newer syntax. A missing launcher version
+# prints to stderr, so those probes are silenced.
 $python = $null
 if (Get-Command py -ErrorAction SilentlyContinue) {
-    & py -3.12 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"
-    if ($LASTEXITCODE -eq 0) { $python = "py -3.12" }
-}
-if (-not $python) {
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"
-        if ($LASTEXITCODE -eq 0) { $python = "python" }
+    foreach ($version in @("3.13", "3.12", "3.11", "3.10")) {
+        & py "-$version" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $python = "py -$version"
+            break
+        }
     }
 }
+if (-not $python -and (Get-Command python -ErrorAction SilentlyContinue)) {
+    & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+    if ($LASTEXITCODE -eq 0) { $python = "python" }
+}
 if (-not $python) {
-    Write-Error "Python 3.12 or newer is required. Install it from python.org and rerun this script."
+    Write-Error "Python 3.10 or newer is required. Install it from python.org and rerun this script."
 }
 
 if (-not (Test-Path ".venv")) {

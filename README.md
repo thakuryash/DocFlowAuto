@@ -47,7 +47,7 @@ run.bat --process C:\scans --output C:\scans\Processed
 
 ## Windows setup
 
-Python 3.12 or newer is required.
+Python 3.10 or newer is required. Python 3.12 is preferred. The Windows launcher entry `3.10-64` is enough.
 
 Open the project folder first. `setup.bat` creates `.venv`, installs `requirements.txt`, and starts the window.
 

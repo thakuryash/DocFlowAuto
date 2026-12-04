@@ -1,4 +1,4 @@
-# DocFlow Auto — Python 3.12
+# DocFlow Auto — Python 3.10 or newer. 3.12 is what the tests ran on.
 # Tested on 4 Dec 2026 with the versions pip resolved below this floor.
 #
 # Use opencv-python-headless, not opencv-python. The full OpenCV wheel
