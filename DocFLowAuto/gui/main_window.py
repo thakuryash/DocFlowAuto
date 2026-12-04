@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from DocFLowAuto import __version__
+from DocFLowAuto.compress import fit_jpeg
 from DocFLowAuto.config import Profile, display_name, load_app_config
 from DocFLowAuto.files import iter_input_files
 from DocFLowAuto.gui.canvas import EditCanvas
@@ -141,7 +142,10 @@ class MainWindow(QMainWindow):
         self.photo_label = QLabel("Passport photo")
         self.photo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.photo_label.setMinimumHeight(120)
+        self.photo_size = QLabel("")
+        self.photo_size.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.photo_label)
+        layout.addWidget(self.photo_size)
         layout.addWidget(self._controls(defaults))
         return panel
 
@@ -282,6 +286,7 @@ class MainWindow(QMainWindow):
         self.photo_canvas.set_rect(None)
         self.photo_label.setPixmap(QPixmap())
         self.photo_label.setText("No passport photograph on this page")
+        self.photo_size.setText("")
         self.progress.setValue(0)
 
     def _choose_files(self) -> None:
@@ -436,21 +441,11 @@ class MainWindow(QMainWindow):
             for entry in record.outputs
             if entry.get("kind") == "photo"
         ]
-        limit = self._global_settings().photo_max_bytes
-        folder = self.folder / "Processed" / "Photo"
         if photo_entries:
-            lines = [
-                f"{folder / Path(str(entry['path'])).name}\n{entry['bytes']} bytes (limit {limit})"
-                for entry in photo_entries
-            ]
-            photo_note = "Passport photo saved."
-            QMessageBox.information(
-                self,
-                "Passport photo saved",
-                "A new passport file was saved. Files already in the Photo folder are left as they are.\n"
-                "Change the photo width, height, or byte limit and export again to save another one.\n\n"
-                + "\n\n".join(lines),
+            written = ", ".join(
+                f"{Path(str(entry['path'])).name} {entry['bytes']:,} bytes" for entry in photo_entries
             )
+            photo_note = f"Saved {written}."
         else:
             reasons = []
             for item in self.items:
@@ -464,18 +459,9 @@ class MainWindow(QMainWindow):
                 if not wanted:
                     continue
                 reasons.extend(result.errors or ["The passport photo was not written."])
-            if reasons:
-                photo_note = "Passport photo was not saved."
-                QMessageBox.warning(
-                    self,
-                    "Passport photo was not saved",
-                    "Photo\\Passport_Photo.jpg is not in the output folder.\n\n"
-                    + "\n".join(dict.fromkeys(reasons))
-                    + f"\n\nThe limit is {limit} bytes. Export tries again every time. "
-                    "Deleting an older Passport_Photo.jpg does not block a new one.",
-                )
-            else:
-                photo_note = ""
+            photo_note = reasons[0] if reasons else ""
+        if 0 <= self._selected < len(self.items):
+            self._show_item(self.items[self._selected])
         self.status_label.setText(
             f"Export finished in {self.folder / 'Processed'}. {photo_note} Errors: {errors}."
         )
@@ -485,6 +471,21 @@ class MainWindow(QMainWindow):
         self._selected = rows[0].row() if rows else -1
         if 0 <= self._selected < len(self.items):
             self._show_item(self.items[self._selected])
+
+    def _photo_size_text(self, result: PageResult) -> str:
+        """Byte size of the passport JPEG the next export will write."""
+
+        settings = self._global_settings()
+        height, width = result.photo_bgr.shape[:2]
+        fitted = fit_jpeg(
+            result.photo_bgr,
+            settings.photo_max_bytes,
+            settings.min_photo_quality,
+            min(settings.photo_min_short_side, 64),
+        )
+        if fitted is None:
+            return f"{width} × {height} · over {settings.photo_max_bytes:,} bytes"
+        return f"{fitted.width} × {fitted.height} · {len(fitted.data):,} bytes"
 
     def _show_item(self, item: BatchItem) -> None:
         self._building = True
@@ -518,9 +519,11 @@ class MainWindow(QMainWindow):
             self.photo_label.setPixmap(pixmap)
             note = "Ready to export" if result.photo_export_allowed else "Preview only — confirm the crop"
             self.photo_label.setToolTip(note)
+            self.photo_size.setText(self._photo_size_text(result))
         else:
             self.photo_label.setPixmap(QPixmap())
             self.photo_label.setText("No passport photograph on this page")
+            self.photo_size.setText("")
         self.grayscale.setChecked(item.settings.grayscale)
         self.extract_photo.setChecked(
             not item.settings.suppress_photo and (item.settings.extract_photo or _type_extracts(item, self.profiles))
