@@ -28,8 +28,8 @@ if (-not (Test-Path ".venv")) {
 
 Write-Host ""
 Write-Host "Setup finished."
-Write-Host "Start the app with:  .\.venv\Scripts\python.exe -m DocFLowAuto"
-Write-Host "Or double-click run.bat"
+Write-Host "Start the app with:  .\run.bat"
+Write-Host "Or:  .\.venv\Scripts\python.exe -m DocFLowAuto"
 Write-Host ""
 Write-Host "Optional keyword reading: install Tesseract OCR from the UB Mannheim build"
 Write-Host "  https://github.com/UB-Mannheim/tesseract/wiki"

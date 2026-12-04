@@ -49,13 +49,30 @@ run.bat --process C:\scans --output C:\scans\Processed
 
 Python 3.12 or newer is required.
 
-```powershell
+Open the project folder first. `setup.bat` creates `.venv`, installs `requirements.txt`, and starts the window.
+
+From Command Prompt:
+
+```bat
 cd C:\path\to\DocFlowAuto
-powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
-run.bat
+setup.bat
 ```
 
-`setup_windows.ps1` creates `.venv` and installs `requirements.txt`.
+From Git Bash, use a forward slash. A backslash in `.\setup_windows.ps1` is an escape, so Bash hands PowerShell the name `.setup_windows.ps1` and PowerShell reports that the file does not exist.
+
+```bash
+cd /c/path/to/DocFlowAuto
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./setup_windows.ps1
+./run.bat
+```
+
+From PowerShell itself, dot-source is unnecessary. Run the script directly:
+
+```powershell
+cd C:\path\to\DocFlowAuto
+.\setup_windows.ps1
+.\run.bat
+```
 
 Keyword reading is optional. Install the UB Mannheim Tesseract build and include English and Hindi:
 
@@ -65,8 +82,8 @@ The app looks on `PATH`, then in `C:\Program Files\Tesseract-OCR\tesseract.exe`.
 
 To build the exe, on Windows:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
+```bat
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./build_windows.ps1
 ```
 
 That produces `dist\DocFlowAuto\DocFlowAuto.exe`. Tesseract is not inside the exe. The exe has to be built on Windows; this project does not ship a prebuilt one.
