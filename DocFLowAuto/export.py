@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
+
 from DocFLowAuto.compress import build_pdf, fit_jpeg
 from DocFLowAuto.config import Profile, default_profiles, display_name
 from DocFLowAuto.errors import ExportError
@@ -188,8 +190,12 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
             continue
         photos.append(item)
     for item in photos:
+        prepared = _photo_for_settings(item, settings)
+        if prepared is None:
+            errors[item.item_id].append("Passport photo could not be prepared with the current settings.")
+            continue
         fitted = fit_jpeg(
-            item.photo_bgr,
+            prepared,
             settings.photo_max_bytes,
             settings.min_photo_quality,
             _photo_floor(settings),
@@ -200,7 +206,7 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
                 "without dropping below the minimum quality. It was not exported."
             )
             continue
-        destination = _passport_destination(photo_dir, item.item_id, photos)
+        destination = unique_path(photo_dir, "Passport_Photo.jpg")
         try:
             written = write_export_bytes(destination, fitted.data, sources, settings.photo_max_bytes)
         except ExportError as exc:
@@ -224,18 +230,19 @@ def _photo_floor(settings: ProcessSettings) -> int:
     return min(settings.photo_min_short_side, 64)
 
 
-def _passport_destination(photo_dir: Path, item_id: str, photos: list[PageResult]) -> Path:
-    """Write the first portrait to Passport_Photo.jpg, replacing an older export.
+def _photo_for_settings(item: PageResult, settings: ProcessSettings) -> np.ndarray | None:
+    """Apply the width, height, and aspect that are on screen right now.
 
-    A second declaration in the same batch gets Passport_Photo_2.jpg so the
-    two files are not mixed. Re-exporting one declaration updates the same name.
+    The stored portrait is the crop before it was resized. A second export can
+    then follow a new photo width or height instead of repeating the first file.
     """
 
-    photo_dir.mkdir(parents=True, exist_ok=True)
-    primary = photo_dir / "Passport_Photo.jpg"
-    if photos and photos[0].item_id == item_id:
-        return primary
-    return unique_path(photo_dir, "Passport_Photo.jpg")
+    source = item.photo_source_bgr if item.photo_source_bgr is not None else item.photo_bgr
+    if source is None:
+        return None
+    photo, _notes, _review = conform_photo(source, settings)
+    item.photo_bgr = photo
+    return photo
 
 
 def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -> None:
@@ -255,6 +262,7 @@ def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -
     if image is None:
         return
     if item.document_type == DocumentType.PASSPORT_PHOTO:
+        item.photo_source_bgr = image
         photo, _notes, review = conform_photo(image, settings)
         item.photo_bgr = photo
         item.photo_export_allowed = True
@@ -265,6 +273,7 @@ def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -
         extraction = extract_passport_photo(image, search="full", accept_unconfirmed=True)
     if extraction.image is None:
         return
+    item.photo_source_bgr = extraction.image
     photo, _notes, review = conform_photo(extraction.image, settings)
     item.photo_bgr = photo
     item.photo_rect = extraction.rect

@@ -137,6 +137,7 @@ class PageResult:
     oriented_bgr: np.ndarray | None = None
     processed_bgr: np.ndarray | None = None
     photo_bgr: np.ndarray | None = None
+    photo_source_bgr: np.ndarray | None = None
     photo_rect: tuple[int, int, int, int] | None = None
     photo_export_allowed: bool = False
     document_type: DocumentType = DocumentType.UNKNOWN

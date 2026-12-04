@@ -201,6 +201,7 @@ def _apply_photo(result, color_image, settings, profiles) -> None:
         return
     profile = profiles.get(result.document_type)
     if result.document_type == DocumentType.PASSPORT_PHOTO and settings.manual_photo_rect is None:
+        result.photo_source_bgr = color_image
         photo, notes, review = conform_photo(color_image, settings)
         result.photo_bgr = photo
         result.photo_export_allowed = True
@@ -223,6 +224,7 @@ def _apply_photo(result, color_image, settings, profiles) -> None:
     if extraction.image is None:
         result.review_reasons.append(extraction.warnings[0] if extraction.warnings else "No passport photograph was found.")
         return
+    result.photo_source_bgr = extraction.image
     photo, notes, review = conform_photo(extraction.image, settings)
     result.photo_bgr = photo
     result.photo_export_allowed = extraction.confident

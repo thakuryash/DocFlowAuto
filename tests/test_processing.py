@@ -136,11 +136,17 @@ def test_reexport_replaces_passport_photo(tmp_path: Path) -> None:
         )
 
     output = tmp_path / "out"
-    export_batch([_result("first.png", page[80:230, 500:620])], output, _settings(photo_min_short_side=110))
-    export_batch([_result("second.png", noisy)], output, _settings(photo_min_short_side=110))
-    written = list((output / "Photo").glob("Passport_Photo*.jpg"))
-    assert [path.name for path in written] == ["Passport_Photo.jpg"]
-    assert written[0].stat().st_size <= 10_000
+    first = _result("first.png", page[80:230, 500:620])
+    first.photo_source_bgr = np.full((500, 400, 3), (20, 40, 180), np.uint8)
+    export_batch([first], output, _settings(photo_width=350, photo_height=450, photo_min_short_side=110))
+    second_settings = _settings(photo_width=80, photo_height=100, photo_min_short_side=110)
+    export_batch([first], output, second_settings)
+    written = sorted((output / "Photo").glob("Passport_Photo*.jpg"))
+    assert [path.name for path in written] == ["Passport_Photo.jpg", "Passport_Photo_2.jpg"]
+    assert all(path.stat().st_size <= 10_000 for path in written)
+    first_image = cv2.imread(str(written[0]))
+    second_image = cv2.imread(str(written[1]))
+    assert second_image.shape[1] < first_image.shape[1]
 
 
 def test_declaration_export_writes_passport_photo_without_a_prior_crop(tmp_path: Path) -> None:

@@ -447,7 +447,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Passport photo saved",
-                "The passport photo was written again. Deleting the old file does not stop the next export.\n\n"
+                "A new passport file was saved. Files already in the Photo folder are left as they are.\n"
+                "Change the photo width, height, or byte limit and export again to save another one.\n\n"
                 + "\n\n".join(lines),
             )
         else:
