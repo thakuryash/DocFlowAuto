@@ -172,9 +172,14 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
     for item in items:
         if item.exclude_from_export or item.signed_pdf:
             continue
-        if item.document_type not in {DocumentType.PASSPORT_PHOTO, DocumentType.ST_DECLARATION}:
+        # A portrait the operator already extracted is saved even when the row
+        # type was not set back to the self-declaration. The type check used
+        # to skip that photo with no message.
+        named = item.document_type in {DocumentType.PASSPORT_PHOTO, DocumentType.ST_DECLARATION}
+        if item.photo_bgr is None and not named:
             continue
-        _fill_passport_photo(item, settings, reviews)
+        if named:
+            _fill_passport_photo(item, settings, reviews)
         if item.photo_bgr is None:
             errors[item.item_id].append(
                 "Passport photo was not found on this page. Select the self-declaration, "

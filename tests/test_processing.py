@@ -96,6 +96,28 @@ def test_manual_photo_crop_is_the_printed_rectangle() -> None:
     assert extraction.image.mean() < 180
 
 
+def test_extracted_photo_exports_even_when_the_row_type_is_unset(tmp_path: Path) -> None:
+    photo = np.full((160, 120, 3), (30, 80, 140), np.uint8)
+    result = PageResult(
+        source_path=tmp_path / "scan.png",
+        sha256="f" * 64,
+        processed_bgr=np.full((400, 300, 3), 240, np.uint8),
+        photo_bgr=photo,
+        photo_export_allowed=False,
+        document_type=DocumentType.UNKNOWN,
+        needs_type_review=False,
+        status=ValidationStatus.OK,
+    )
+    output = tmp_path / "out"
+    export_batch([result], output, _settings())
+    written = output / "Photo" / "Passport_Photo.jpg"
+    assert written.is_file()
+    assert written.stat().st_size <= 10_000
+    written.unlink()
+    export_batch([result], output, _settings())
+    assert written.is_file()
+
+
 def test_reexport_replaces_passport_photo(tmp_path: Path) -> None:
     page = np.full((800, 700, 3), 248, np.uint8)
     page[80:230, 500:620] = (40, 80, 140)

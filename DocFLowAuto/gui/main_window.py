@@ -430,18 +430,51 @@ class MainWindow(QMainWindow):
                 item.result.status = ValidationStatus(record.validation_status)
         self._refresh_table()
         errors = sum(1 for record in records if record.validation_status == "error")
-        photo_paths = [
-            str(entry["path"])
+        photo_entries = [
+            entry
             for record in records
             for entry in record.outputs
             if entry.get("kind") == "photo"
         ]
-        if photo_paths:
-            photo_note = "Passport photo saved to " + ", ".join(photo_paths) + "."
-        elif any(record.document_type in {"ST Self Declaration", "Passport Photograph"} for record in records):
-            photo_note = "Passport_Photo.jpg was not written. Check the Notes column."
+        limit = self._global_settings().photo_max_bytes
+        folder = self.folder / "Processed" / "Photo"
+        if photo_entries:
+            lines = [
+                f"{folder / Path(str(entry['path'])).name}\n{entry['bytes']} bytes (limit {limit})"
+                for entry in photo_entries
+            ]
+            photo_note = "Passport photo saved."
+            QMessageBox.information(
+                self,
+                "Passport photo saved",
+                "The passport photo was written again. Deleting the old file does not stop the next export.\n\n"
+                + "\n\n".join(lines),
+            )
         else:
-            photo_note = ""
+            reasons = []
+            for item in self.items:
+                if not item.keep or item.result is None:
+                    continue
+                result = item.result
+                wanted = result.photo_bgr is not None or result.document_type in {
+                    DocumentType.ST_DECLARATION,
+                    DocumentType.PASSPORT_PHOTO,
+                }
+                if not wanted:
+                    continue
+                reasons.extend(result.errors or ["The passport photo was not written."])
+            if reasons:
+                photo_note = "Passport photo was not saved."
+                QMessageBox.warning(
+                    self,
+                    "Passport photo was not saved",
+                    "Photo\\Passport_Photo.jpg is not in the output folder.\n\n"
+                    + "\n".join(dict.fromkeys(reasons))
+                    + f"\n\nThe limit is {limit} bytes. Export tries again every time. "
+                    "Deleting an older Passport_Photo.jpg does not block a new one.",
+                )
+            else:
+                photo_note = ""
         self.status_label.setText(
             f"Export finished in {self.folder / 'Processed'}. {photo_note} Errors: {errors}."
         )
