@@ -595,7 +595,17 @@ class MainWindow(QMainWindow):
         profile = self.profiles.get(chosen)
         if profile is not None:
             item.settings.extract_photo = profile.extracts_photo
-        self.status_label.setText("Type set by hand. Reprocess if the photograph crop should change.")
+            item.settings.suppress_photo = False
+        needs_photo = chosen in {DocumentType.ST_DECLARATION, DocumentType.PASSPORT_PHOTO} or bool(
+            profile and profile.extracts_photo
+        )
+        if needs_photo:
+            self._selected = row
+            self.table.selectRow(row)
+            self.status_label.setText("Looking for the passport photograph on this page.")
+            self._process(only_selected=True)
+            return
+        self.status_label.setText("Type set by hand.")
 
     def _remove_selected(self) -> None:
         if not 0 <= self._selected < len(self.items):

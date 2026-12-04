@@ -96,6 +96,25 @@ def test_manual_photo_crop_is_the_printed_rectangle() -> None:
     assert extraction.image.mean() < 180
 
 
+def test_declaration_export_writes_passport_photo_without_a_prior_crop(tmp_path: Path) -> None:
+    page = np.full((800, 700, 3), 248, np.uint8)
+    cv2.rectangle(page, (40, 40), (660, 760), (20, 20, 20), 2)
+    page[80:230, 500:620] = (40, 80, 140)
+    result = PageResult(
+        source_path=tmp_path / "form.png",
+        sha256="d" * 64,
+        processed_bgr=page,
+        document_type=DocumentType.ST_DECLARATION,
+        needs_type_review=False,
+        status=ValidationStatus.OK,
+    )
+    records = export_batch([result], tmp_path / "out", _settings())
+    written = list((tmp_path / "out" / "Photo").glob("Passport_Photo.jpg"))
+    assert len(written) == 1
+    assert written[0].stat().st_size <= 10_000
+    assert any(item["kind"] == "photo" for item in records[0].outputs)
+
+
 def test_aadhaar_face_is_not_extracted_unless_asked(tmp_path: Path) -> None:
     page = _lines(800, 1000)
     cv2.rectangle(page, (40, 700), (180, 900), (50, 60, 90), -1)

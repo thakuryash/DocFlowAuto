@@ -10,6 +10,7 @@ from DocFLowAuto.config import Profile, default_profiles, display_name
 from DocFLowAuto.errors import ExportError
 from DocFLowAuto.files import safe_stem, sha256_file
 from DocFLowAuto.models import DocumentType, ExportRecord, PageResult, ProcessSettings, ValidationStatus
+from DocFLowAuto.photo import conform_photo, extract_passport_photo
 
 
 def unique_path(directory: Path, filename: str) -> Path:
@@ -167,15 +168,20 @@ def _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, r
 
 
 def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews) -> None:
-    photos = [
-        item
-        for item in items
-        if not item.exclude_from_export
-        and not item.signed_pdf
-        and item.photo_export_allowed
-        and item.photo_bgr is not None
-        and item.document_type in {DocumentType.PASSPORT_PHOTO, DocumentType.ST_DECLARATION}
-    ]
+    photos = []
+    for item in items:
+        if item.exclude_from_export or item.signed_pdf:
+            continue
+        if item.document_type not in {DocumentType.PASSPORT_PHOTO, DocumentType.ST_DECLARATION}:
+            continue
+        _fill_passport_photo(item, settings, reviews)
+        if item.photo_bgr is None:
+            errors[item.item_id].append(
+                "Passport photo was not found on this page. Select the self-declaration, "
+                "draw the photograph rectangle, reprocess, and export again."
+            )
+            continue
+        photos.append(item)
     for item in photos:
         fitted = fit_jpeg(
             item.photo_bgr,
@@ -200,6 +206,44 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
             reviews[item.item_id].append(
                 "Passport photo was reduced to meet the size limit. Check that the face is still clear."
             )
+
+
+def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -> None:
+    """Fill a missing passport file when the operator has already named the page.
+
+    Process All runs before the type is chosen, so the declaration is still
+    Unknown and no portrait is stored. Export then has to find it.
+    """
+
+    if item.photo_bgr is not None and item.photo_export_allowed:
+        return
+    if item.photo_bgr is not None:
+        item.photo_export_allowed = True
+        reviews[item.item_id].append("Passport photo was exported from the crop on screen. Open Photo/Passport_Photo.jpg and check it.")
+        return
+    image = item.processed_bgr
+    if image is None:
+        return
+    if item.document_type == DocumentType.PASSPORT_PHOTO:
+        photo, _notes, review = conform_photo(image, settings)
+        item.photo_bgr = photo
+        item.photo_export_allowed = True
+        reviews[item.item_id].extend(review)
+        return
+    extraction = extract_passport_photo(image, search="upper_right", accept_unconfirmed=True)
+    if extraction.image is None:
+        extraction = extract_passport_photo(image, search="full", accept_unconfirmed=True)
+    if extraction.image is None:
+        return
+    photo, _notes, review = conform_photo(extraction.image, settings)
+    item.photo_bgr = photo
+    item.photo_rect = extraction.rect
+    item.photo_export_allowed = True
+    reviews[item.item_id].extend(review)
+    if not extraction.confident:
+        reviews[item.item_id].append(
+            "Passport photo used the photograph box on the declaration. Open Photo/Passport_Photo.jpg and check it."
+        )
 
 
 def _groups(items: list[PageResult], settings: ProcessSettings) -> list[list[PageResult]]:

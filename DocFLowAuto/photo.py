@@ -145,6 +145,7 @@ def extract_passport_photo(
     image_bgr: np.ndarray,
     manual_rect: tuple[int, int, int, int] | None = None,
     search: str = "upper_right",
+    accept_unconfirmed: bool = False,
 ) -> PhotoExtraction:
     if manual_rect is not None:
         clipped = clip_rect(manual_rect, image_bgr.shape[1], image_bgr.shape[0])
@@ -155,6 +156,16 @@ def extract_passport_photo(
     candidates = find_photo_candidates(image_bgr, search=search)
     faces = [face for face in detect_faces(image_bgr) if _face_in_search(face, image_bgr.shape, search)]
     if not faces:
+        if accept_unconfirmed and candidates:
+            chosen = max(candidates, key=lambda item: item[4])
+            rect = clip_rect(chosen[:4], image_bgr.shape[1], image_bgr.shape[0])
+            if rect is not None:
+                return PhotoExtraction(
+                    _crop(image_bgr, rect),
+                    rect,
+                    False,
+                    ["No face was confirmed. The photograph rectangle on the page was used."],
+                )
         message = "No passport photograph was confirmed on this page."
         if haar_path() is None:
             message = "Face detector data was not found. Draw the photograph crop manually."
