@@ -1,0 +1,27 @@
+{
+  "jpeg_max_bytes": 200000,
+  "pdf_max_bytes": 1000000,
+  "photo_max_bytes": 10000,
+  "photo_width": 350,
+  "photo_height": 450,
+  "photo_aspect_w": 35,
+  "photo_aspect_h": 45,
+  "min_jpeg_quality": 35,
+  "min_photo_quality": 25,
+  "document_min_short_side": 480,
+  "photo_min_short_side": 110,
+  "page_grouping": "by_type",
+  "use_ocr": true,
+  "grayscale": false,
+  "export_jpg": true,
+  "auto_perspective": true,
+  "auto_rotate": true,
+  "remove_margins": true,
+  "enhance": true,
+  "max_working_edge": 2200,
+  "profiles": {
+    "aadhaar": {
+      "filename_hints": ["aadhaar", "aadhar", "uidai"]
+    }
+  }
+}

@@ -1,0 +1,110 @@
+# DocFlow Auto
+
+Offline Windows desktop app that prepares photographed or scanned documents for a government portal upload. It crops the page out of the background, turns sideways pages upright, evens out lighting, and writes PDFs and JPEGs under the portal size limits. From an ST self-declaration it also saves the printed portrait as `Passport_Photo.jpg`.
+
+Nothing is uploaded. There is no cloud API, no telemetry, and no automatic form submission. Original files are only read.
+
+## What you do
+
+1. Open a folder of JPG, JPEG, PNG, WEBP, or PDF scans, or drop the folder on the window.
+2. Press **Process all**. Each page is classified, cropped, and shown next to the original.
+3. Correct anything the app was not sure about:
+   - Choose the document type in the table. A page stays **Unknown** until a filename hint or a strong local keyword match is one-sided.
+   - Drag the four page corners, then press **Reprocess selected**.
+   - Drag the photograph rectangle when the portrait crop is wrong.
+   - Rotate left or right if a page is still sideways.
+4. Uncheck **Keep** on a duplicate you do not want. Originals are never deleted.
+5. Press **Export**. Files land in a `Processed` folder inside the folder you opened:
+
+```
+Processed/
+  PDFs/    Aadhaar.pdf, Bonafide.pdf, Self_Declaration.pdf, Parivar_Register.pdf
+  JPGs/    the same names as JPEG, when that option is on
+  Photo/   Passport_Photo.jpg
+  processing_report.json
+  processing_report.csv
+```
+
+The report lists the file name you chose, the page number, the document type, the measured output size, and warnings. It does not list identity numbers or the text read from the page.
+
+Size limits, measured on the written file:
+
+| Output | Limit |
+| --- | --- |
+| Document JPEG | 200000 bytes |
+| PDF | 1000000 bytes |
+| Passport photo JPEG | 10000 bytes |
+
+If a file cannot meet the limit without falling below the minimum quality, that item is an error and is not marked successful. A digitally signed PDF is copied unchanged. If that copy would exceed the PDF limit, it is not rewritten.
+
+You can process a folder without the window:
+
+```bat
+run.bat --process C:\scans --output C:\scans\Processed
+```
+
+`--no-ocr` skips Tesseract. `--grayscale` writes the document pages in grayscale. The passport crop is still taken from the color image. `--grouping per_file` writes one PDF per source file instead of one PDF per document type.
+
+## Windows setup
+
+Python 3.12 or newer is required.
+
+```powershell
+cd C:\path\to\DocFlowAuto
+powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
+run.bat
+```
+
+`setup_windows.ps1` creates `.venv` and installs `requirements.txt`.
+
+Keyword reading is optional. Install the UB Mannheim Tesseract build and include English and Hindi:
+
+https://github.com/UB-Mannheim/tesseract/wiki
+
+The app looks on `PATH`, then in `C:\Program Files\Tesseract-OCR\tesseract.exe`. You can also set `TESSERACT_CMD` to the executable. Without Tesseract, pages are still cropped and exported, and you choose the document type yourself.
+
+To build the exe, on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
+```
+
+That produces `dist\DocFlowAuto\DocFlowAuto.exe`. Tesseract is not inside the exe. The exe has to be built on Windows; this project does not ship a prebuilt one.
+
+Optional settings live in `docflow_config.json` next to the working directory. Copy `docflow_config.example.json` and edit the byte limits or filename hints. Unknown keys are ignored. Manual crop rectangles are not read from that file.
+
+## Tests
+
+```bat
+.venv\Scripts\python.exe -m pytest
+```
+
+The tests draw synthetic pages. Do not put real customer scans in the repository. `input/`, `output/`, `Processed/`, `samples/`, and image files are gitignored.
+
+## How the code is split
+
+The window is only a front end. `DocFLowAuto.pipeline`, `compress`, `export`, `classify`, and `photo` do not import Qt, so pytest can run them without a desktop session.
+
+OpenCV is the headless package. The full `opencv-python` package also ships Qt and collides with PySide6. PySide6 Essentials is enough; the WebEngine modules are not used.
+
+A page is oriented before the paper boundary is detected. A sideways register has horizontal rules only after it is turned, and those rules are what separate the page from the laptop or desk around it. Tesseract's orientation guess is used only above a confidence threshold, because a weak upside-down guess will flip a card that is already upright. Projection alone never applies a 180 degree flip.
+
+The passport step looks for the printed photograph rectangle, usually in the upper right of a declaration, and checks that a face sits inside it. The saved image is that rectangle, not a generated face. Faces on an Aadhaar card or a bonafide certificate are ignored unless you draw a crop or tick the photograph option. The photograph is copied before any grayscale conversion, and it is never enlarged.
+
+QR codes are detected as a pattern and are not decoded. An Aadhaar QR payload contains the identity number, and this app does not need that payload.
+
+A signed PDF is recognized by `/ByteRange` together with `/Sig` and is byte-copied. Recompressing it would invalidate the signature. Password-protected PDFs are rejected rather than unlocked.
+
+JPEG and PDF quality is a binary search on the encoded bytes. The image is scaled down only after the minimum quality is still too large, and only while the short side stays above the configured floor. The file is deleted if the size on disk does not match.
+
+## Limits
+
+- The app does not submit anything to a portal.
+- Working images are limited to a long edge of 2200 pixels. That keeps a phone photo responsive; it also means a very small original cannot be made sharper.
+- Shadow correction is mild on purpose. It will not recover a blurred page, a missing corner, or a covered line.
+- The paper detector expects one page that is brighter than the desk. A second sheet touching the page can leave a sliver. Drag the corners in that case.
+- Upside-down pages are rotated only when orientation detection is confident. Use the rotate buttons otherwise.
+- A portrait is exported automatically only when a face is found inside a photograph-shaped rectangle. If the detector misses, draw the rectangle.
+- The face detector is the OpenCV frontal cascade. It misses some printed portraits, and a second face-like shape on the form is reported for review.
+- Digitally signed detection is a byte scan for the signature markers, not a cryptographic verification.
+- Tesseract is optional and is not bundled with the exe.

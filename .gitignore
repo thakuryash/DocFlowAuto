@@ -1,0 +1,40 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.idea/
+.vscode/
+
+# PyInstaller
+build/
+dist/
+
+# Local configuration may point at a private batch. The example file is tracked.
+docflow_config.json
+
+# Customer documents and working folders. Never commit real scans.
+input/
+output/
+Processed/
+samples/
+customer_samples/
+customer/
+uploads/
+scans/
+tmp/
+temp/
+
+# Image and PDF payloads. Tests generate these in temporary directories.
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.pdf
+*.tif
+*.tiff
+*.bmp
+processing_report.json
+processing_report.csv

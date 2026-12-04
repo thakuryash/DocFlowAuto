@@ -1,0 +1,25 @@
+[project]
+name = "docflow-auto"
+version = "0.1.0"
+description = "Offline Windows desktop tool that prepares scanned documents for government portal upload."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6-Essentials>=6.6,<7",
+    "opencv-python-headless>=4.9,<5",
+    "numpy>=1.26,<3",
+    "Pillow>=10,<13",
+    "PyMuPDF>=1.24,<2",
+    "ImageHash>=4.3.1,<5",
+    "pytesseract>=0.3.10,<1",
+    "pyinstaller>=6,<7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+docflow-auto = "DocFLowAuto.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["DocFLowAuto*"]
