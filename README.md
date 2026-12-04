@@ -47,30 +47,42 @@ run.bat --process C:\scans --output C:\scans\Processed
 
 ## Windows setup
 
-Python 3.10 or newer is required. Python 3.12 is preferred. The Windows launcher entry `3.10-64` is enough.
+Another computer gets the code from GitHub. It does not get your scans, your `Processed` folder, or the `.venv` created on your PC. Setup builds a fresh one there.
 
-Open the project folder first. `setup.bat` creates `.venv`, installs `requirements.txt`, and starts the window.
+Install [Git for Windows](https://git-scm.com/download/win) and [Python 3.10 or newer](https://www.python.org/downloads/windows/). Python 3.12 is preferred. On the Python installer, turn on **Add python.exe to PATH**. The Windows launcher entry `3.10-64` is enough.
 
-From Command Prompt:
+If https://github.com/thakuryash/DocFlowAuto is private, add the person under **Settings → Collaborators** on GitHub before they clone. If the page opens without signing in, the clone command is enough.
 
-```bat
-cd C:\path\to\DocFlowAuto
-setup.bat
+In PowerShell:
+
+```powershell
+git clone https://github.com/thakuryash/DocFlowAuto.git
+cd DocFlowAuto
+.\setup.bat
 ```
+
+`setup.bat` creates `.venv`, installs `requirements.txt`, and opens the window. The next time, from the same folder, only this is needed:
+
+```powershell
+.\run.bat
+```
+
+From Command Prompt, the same two steps work as `setup.bat` and `run.bat`.
 
 From Git Bash, use a forward slash. A backslash in `.\setup_windows.ps1` is an escape, so Bash hands PowerShell the name `.setup_windows.ps1` and PowerShell reports that the file does not exist.
 
 ```bash
-cd /c/path/to/DocFlowAuto
+git clone https://github.com/thakuryash/DocFlowAuto.git
+cd DocFlowAuto
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./setup_windows.ps1
 ./run.bat
 ```
 
-From PowerShell itself, dot-source is unnecessary. Run the script directly:
+To update a computer that already has the folder:
 
 ```powershell
-cd C:\path\to\DocFlowAuto
-.\setup_windows.ps1
+cd DocFlowAuto
+git pull
 .\run.bat
 ```
 
