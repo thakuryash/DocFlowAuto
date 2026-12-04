@@ -94,6 +94,8 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         open_button = QPushButton("Open folder")
         open_button.clicked.connect(self._choose_folder)
+        new_button = QPushButton("New batch")
+        new_button.clicked.connect(self._new_batch)
         add_button = QPushButton("Add files")
         add_button.clicked.connect(self._choose_files)
         self.process_button = QPushButton("Process all")
@@ -102,7 +104,7 @@ class MainWindow(QMainWindow):
         self.export_button.clicked.connect(self._export)
         output_button = QPushButton("Open output folder")
         output_button.clicked.connect(self._open_output)
-        for button in (open_button, add_button, self.process_button, self.export_button, output_button):
+        for button in (open_button, new_button, add_button, self.process_button, self.export_button, output_button):
             row.addWidget(button)
         row.addStretch(1)
         return row
@@ -256,8 +258,31 @@ class MainWindow(QMainWindow):
     def _choose_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Folder of scans")
         if chosen:
+            self._clear_batch()
             self.folder = Path(chosen)
             self._add_paths([self.folder])
+
+    def _new_batch(self) -> None:
+        self._clear_batch()
+        self.status_label.setText(
+            "Ready for the next folder. Exported files stay in the previous Processed folder."
+        )
+
+    def _clear_batch(self) -> None:
+        """Drop the on-screen list. Originals and the Processed folder stay on disk."""
+
+        self._run_id += 1
+        self.items.clear()
+        self._selected = -1
+        self.folder = None
+        self._refresh_table()
+        self.corner_canvas.set_image(QPixmap(), (1, 1))
+        self.corner_canvas.set_corners(None)
+        self.photo_canvas.set_image(QPixmap(), (1, 1))
+        self.photo_canvas.set_rect(None)
+        self.photo_label.setPixmap(QPixmap())
+        self.photo_label.setText("No passport photograph on this page")
+        self.progress.setValue(0)
 
     def _choose_files(self) -> None:
         chosen, _filter = QFileDialog.getOpenFileNames(
