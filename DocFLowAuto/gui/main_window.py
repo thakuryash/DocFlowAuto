@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QSplitter,
@@ -151,18 +152,30 @@ class MainWindow(QMainWindow):
 
     def _controls(self, defaults: ProcessSettings) -> QWidget:
         box = QGroupBox("Adjustments")
-        form = QFormLayout(box)
+        outer = QVBoxLayout(box)
+        outer.setContentsMargins(12, 20, 12, 12)
+        outer.setSpacing(8)
         rotate_row = QHBoxLayout()
+        rotate_row.setSpacing(8)
         left = QPushButton("Rotate left")
         right = QPushButton("Rotate right")
         reset = QPushButton("Use automatic crop")
         left.clicked.connect(lambda: self._rotate(-1))
         right.clicked.connect(lambda: self._rotate(1))
         reset.clicked.connect(self._reset_crop)
-        rotate_row.addWidget(left)
-        rotate_row.addWidget(right)
-        rotate_row.addWidget(reset)
-        form.addRow(rotate_row)
+        for button in (left, right, reset):
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            rotate_row.addWidget(button)
+        rotate_row.addStretch(1)
+        outer.addLayout(rotate_row)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(6)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        outer.addLayout(form)
         self.auto_crop = QCheckBox("Straighten the page")
         self.auto_crop.setChecked(defaults.auto_perspective)
         self.auto_rotate = QCheckBox("Turn sideways pages upright")
@@ -212,7 +225,11 @@ class MainWindow(QMainWindow):
         form.addRow("Page grouping", self.grouping)
         reprocess = QPushButton("Reprocess selected")
         reprocess.clicked.connect(lambda: self._process(only_selected=True))
-        form.addRow(reprocess)
+        reprocess.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        reprocess_row = QHBoxLayout()
+        reprocess_row.addWidget(reprocess)
+        reprocess_row.addStretch(1)
+        outer.addLayout(reprocess_row)
         return box
 
     def _labeled(self, title: str, widget: QWidget) -> QWidget:
@@ -241,7 +258,19 @@ class MainWindow(QMainWindow):
             QMainWindow, QWidget { background: #f7f4ee; color: #1c2430; font-size: 13px; }
             QPushButton { background: #1f4b99; color: white; padding: 6px 12px; border: none; border-radius: 4px; }
             QPushButton:disabled { background: #9aa6b8; }
-            QGroupBox { font-weight: 600; border: 1px solid #d9d2c5; margin-top: 8px; }
+            QGroupBox {
+                font-weight: 600;
+                border: 1px solid #d9d2c5;
+                border-radius: 4px;
+                margin-top: 14px;
+                padding-top: 8px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                subcontrol-position: top left;
+                left: 10px;
+                padding: 0 4px;
+            }
             QTableWidget { background: white; }
             QProgressBar { border: 1px solid #d9d2c5; height: 14px; }
             QProgressBar::chunk { background: #1f4b99; }
