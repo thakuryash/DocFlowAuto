@@ -5,21 +5,31 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
-# 3.12 is preferred. 3.10 and 3.11 are accepted because the Windows wheels
-# exist and the code does not use newer syntax. A missing launcher version
-# prints to stderr, so those probes are silenced.
+# PowerShell 7 turns a non-zero exit from py.exe into a terminating error.
+# Asking for Python 3.13 when only 3.10 is installed did that and skipped 3.10.
+# The launcher list exits 0, so read it instead of probing missing versions.
 $python = $null
 if (Get-Command py -ErrorAction SilentlyContinue) {
+    $savedPreference = $ErrorActionPreference
+    $savedNative = $null
+    $trackNative = Test-Path variable:PSNativeCommandUseErrorActionPreference
+    if ($trackNative) {
+        $savedNative = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+    $ErrorActionPreference = "Continue"
+    $listing = (& py -0 2>&1 | Out-String)
+    $ErrorActionPreference = $savedPreference
+    if ($trackNative) { $PSNativeCommandUseErrorActionPreference = $savedNative }
     foreach ($version in @("3.13", "3.12", "3.11", "3.10")) {
-        & py "-$version" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
-        if ($LASTEXITCODE -eq 0) {
+        if ($listing -match "-$version") {
             $python = "py -$version"
             break
         }
     }
 }
 if (-not $python -and (Get-Command python -ErrorAction SilentlyContinue)) {
-    & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+    & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"
     if ($LASTEXITCODE -eq 0) { $python = "python" }
 }
 if (-not $python) {
