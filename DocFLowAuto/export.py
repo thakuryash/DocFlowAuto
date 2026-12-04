@@ -187,7 +187,7 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
             item.photo_bgr,
             settings.photo_max_bytes,
             settings.min_photo_quality,
-            settings.photo_min_short_side,
+            _photo_floor(settings),
         )
         if fitted is None:
             errors[item.item_id].append(
@@ -195,7 +195,7 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
                 "without dropping below the minimum quality. It was not exported."
             )
             continue
-        destination = unique_path(photo_dir, "Passport_Photo.jpg")
+        destination = _passport_destination(photo_dir, item.item_id, photos)
         try:
             written = write_export_bytes(destination, fitted.data, sources, settings.photo_max_bytes)
         except ExportError as exc:
@@ -206,6 +206,31 @@ def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews
             reviews[item.item_id].append(
                 "Passport photo was reduced to meet the size limit. Check that the face is still clear."
             )
+
+
+def _photo_floor(settings: ProcessSettings) -> int:
+    """Shortest side still worth saving under the 10000 byte cap.
+
+    A floor of 110 refused a normal phone portrait: at the minimum quality it
+    was still over 10000 bytes, and the next smaller size fell under 110, so
+    the file was skipped. 64 is low enough for that cap and still recognizable.
+    """
+
+    return min(settings.photo_min_short_side, 64)
+
+
+def _passport_destination(photo_dir: Path, item_id: str, photos: list[PageResult]) -> Path:
+    """Write the first portrait to Passport_Photo.jpg, replacing an older export.
+
+    A second declaration in the same batch gets Passport_Photo_2.jpg so the
+    two files are not mixed. Re-exporting one declaration updates the same name.
+    """
+
+    photo_dir.mkdir(parents=True, exist_ok=True)
+    primary = photo_dir / "Passport_Photo.jpg"
+    if photos and photos[0].item_id == item_id:
+        return primary
+    return unique_path(photo_dir, "Passport_Photo.jpg")
 
 
 def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -> None:

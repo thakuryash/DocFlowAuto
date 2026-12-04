@@ -96,6 +96,31 @@ def test_manual_photo_crop_is_the_printed_rectangle() -> None:
     assert extraction.image.mean() < 180
 
 
+def test_reexport_replaces_passport_photo(tmp_path: Path) -> None:
+    page = np.full((800, 700, 3), 248, np.uint8)
+    page[80:230, 500:620] = (40, 80, 140)
+    noisy = np.random.default_rng(4).integers(0, 255, (420, 320, 3), dtype=np.uint8)
+
+    def _result(name: str, photo: np.ndarray) -> PageResult:
+        return PageResult(
+            source_path=tmp_path / name,
+            sha256="e" * 64,
+            processed_bgr=page,
+            photo_bgr=photo,
+            photo_export_allowed=True,
+            document_type=DocumentType.ST_DECLARATION,
+            needs_type_review=False,
+            status=ValidationStatus.OK,
+        )
+
+    output = tmp_path / "out"
+    export_batch([_result("first.png", page[80:230, 500:620])], output, _settings(photo_min_short_side=110))
+    export_batch([_result("second.png", noisy)], output, _settings(photo_min_short_side=110))
+    written = list((output / "Photo").glob("Passport_Photo*.jpg"))
+    assert [path.name for path in written] == ["Passport_Photo.jpg"]
+    assert written[0].stat().st_size <= 10_000
+
+
 def test_declaration_export_writes_passport_photo_without_a_prior_crop(tmp_path: Path) -> None:
     page = np.full((800, 700, 3), 248, np.uint8)
     cv2.rectangle(page, (40, 40), (660, 760), (20, 20, 20), 2)

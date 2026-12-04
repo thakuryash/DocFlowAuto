@@ -430,7 +430,21 @@ class MainWindow(QMainWindow):
                 item.result.status = ValidationStatus(record.validation_status)
         self._refresh_table()
         errors = sum(1 for record in records if record.validation_status == "error")
-        self.status_label.setText(f"Export finished in {self.folder / 'Processed'}. Errors: {errors}.")
+        photo_paths = [
+            str(entry["path"])
+            for record in records
+            for entry in record.outputs
+            if entry.get("kind") == "photo"
+        ]
+        if photo_paths:
+            photo_note = "Passport photo saved to " + ", ".join(photo_paths) + "."
+        elif any(record.document_type in {"ST Self Declaration", "Passport Photograph"} for record in records):
+            photo_note = "Passport_Photo.jpg was not written. Check the Notes column."
+        else:
+            photo_note = ""
+        self.status_label.setText(
+            f"Export finished in {self.folder / 'Processed'}. {photo_note} Errors: {errors}."
+        )
 
     def _selection_changed(self) -> None:
         rows = self.table.selectionModel().selectedRows()
