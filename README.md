@@ -47,13 +47,38 @@ run.bat --process C:\scans --output C:\scans\Processed
 
 ## Windows setup
 
-Another computer gets the code from GitHub. It does not get your scans, your `Processed` folder, or the `.venv` created on your PC. Setup builds a fresh one there.
+Someone else can download the folder. They do not need Git. They do not need Tesseract. Those are optional.
 
-Install [Git for Windows](https://git-scm.com/download/win) and [Python 3.10 or newer](https://www.python.org/downloads/windows/). Python 3.12 is preferred. On the Python installer, turn on **Add python.exe to PATH**. The Windows launcher entry `3.10-64` is enough.
+The download is the program's source, not a finished app. `setup.bat` is still required once on each computer. It installs the window and image libraries into a `.venv` folder inside the project. That folder is not on GitHub, so it cannot come along with the download. Their scans and your `Processed` folder stay on your PC.
 
-If https://github.com/thakuryash/DocFlowAuto is private, add the person under **Settings → Collaborators** on GitHub before they clone. If the page opens without signing in, the clone command is enough.
+1. Install [Python 3.10 or newer](https://www.python.org/downloads/windows/). Python 3.12 is preferred. On the installer, turn on **Add python.exe to PATH**. The Windows launcher entry `3.10-64` is enough.
+2. Open https://github.com/thakuryash/DocFlowAuto. If the page asks them to sign in, add them under **Settings → Collaborators** first.
+3. Click **Code**, then **Download ZIP**. Unzip it. The folder is named `DocFlowAuto-main`.
+4. Open that folder and double-click `setup.bat`.
 
-In PowerShell:
+`setup.bat` installs the libraries and opens the window. After that, double-click `run.bat` in the same folder.
+
+PowerShell does the same thing:
+
+```powershell
+cd $env:USERPROFILE\Downloads\DocFlowAuto-main
+.\setup.bat
+```
+
+The next time:
+
+```powershell
+.\run.bat
+```
+
+From Git Bash, use a forward slash. A backslash in `.\setup_windows.ps1` is an escape, so Bash hands PowerShell the name `.setup_windows.ps1` and PowerShell reports that the file does not exist.
+
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./setup_windows.ps1
+./run.bat
+```
+
+To get a newer copy later, download the ZIP again into a new folder and run `setup.bat` there. A folder cloned with Git can update in place:
 
 ```powershell
 git clone https://github.com/thakuryash/DocFlowAuto.git
@@ -61,32 +86,12 @@ cd DocFlowAuto
 .\setup.bat
 ```
 
-`setup.bat` creates `.venv`, installs `requirements.txt`, and opens the window. The next time, from the same folder, only this is needed:
-
 ```powershell
-.\run.bat
-```
-
-From Command Prompt, the same two steps work as `setup.bat` and `run.bat`.
-
-From Git Bash, use a forward slash. A backslash in `.\setup_windows.ps1` is an escape, so Bash hands PowerShell the name `.setup_windows.ps1` and PowerShell reports that the file does not exist.
-
-```bash
-git clone https://github.com/thakuryash/DocFlowAuto.git
-cd DocFlowAuto
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./setup_windows.ps1
-./run.bat
-```
-
-To update a computer that already has the folder:
-
-```powershell
-cd DocFlowAuto
 git pull
 .\run.bat
 ```
 
-Keyword reading is optional. Install the UB Mannheim Tesseract build and include English and Hindi:
+Keyword reading is optional. Skip it unless you want the app to guess the document type from words on the page. The UB Mannheim Tesseract build, with English and Hindi, is the optional install:
 
 https://github.com/UB-Mannheim/tesseract/wiki
 
