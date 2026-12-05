@@ -624,9 +624,27 @@ class MainWindow(QMainWindow):
             photo_note = reasons[0] if reasons else ""
         if 0 <= self._selected < len(self.items):
             self._show_item(self.items[self._selected])
+        combined = self._show_combined_aadhaar()
         self.status_label.setText(
-            f"Export finished in {self.folder / 'Processed'}. {photo_note} Errors: {errors}."
+            f"Export finished in {self.folder / 'Processed'}. {combined} {photo_note} Errors: {errors}."
         )
+
+    def _show_combined_aadhaar(self) -> str:
+        """Show the saved front-and-back page. The two source rows stay separate."""
+
+        if self.folder is None or not hasattr(self, "stack_aadhaar") or not self.stack_aadhaar.isChecked():
+            return ""
+        jpg = self.folder / "Processed" / "JPGs" / "Aadhaar_front_and_back.jpg"
+        pdf = self.folder / "Processed" / "PDFs" / "Aadhaar_front_and_back.pdf"
+        if jpg.is_file():
+            pixmap = QPixmap(str(jpg))
+            if not pixmap.isNull():
+                self.photo_canvas.set_image(pixmap, (pixmap.width(), pixmap.height()))
+                self.photo_canvas.set_rect(None)
+            return f"One Aadhaar page saved: {jpg}."
+        if pdf.is_file():
+            return f"One Aadhaar page saved: {pdf}."
+        return "The two images were not combined. Keep exactly two rows, then export again."
 
     def _selection_changed(self) -> None:
         rows = self.table.selectionModel().selectedRows()
@@ -901,58 +919,85 @@ class MainWindow(QMainWindow):
         self.custom_height.setValue(max(16, int(round(value / aspect))))
         self._building = False
 
+    def _document_type_of(self, item: BatchItem) -> DocumentType | None:
+        if item.locked_type is not None:
+            return item.locked_type
+        if item.result is not None:
+            return item.result.document_type
+        return None
+
     def _aadhaar_row_indexes(self) -> list[int]:
-        indexes = []
-        for index, item in enumerate(self.items):
-            if not item.keep:
-                continue
-            document_type = item.locked_type
-            if document_type is None and item.result is not None:
-                document_type = item.result.document_type
-            if document_type == DocumentType.AADHAAR:
-                indexes.append(index)
-        return indexes
+        return [
+            index
+            for index, item in enumerate(self.items)
+            if item.keep and self._document_type_of(item) == DocumentType.AADHAAR
+        ]
+
+    def _aadhaar_pair_indexes(self) -> list[int]:
+        """Two Aadhaar rows, or the only two kept rows when the one-page box is on."""
+
+        typed = self._aadhaar_row_indexes()
+        if len(typed) == 2:
+            return typed
+        kept = [index for index, item in enumerate(self.items) if item.keep]
+        if hasattr(self, "stack_aadhaar") and self.stack_aadhaar.isChecked() and len(kept) == 2:
+            return kept
+        return []
 
     def _mark_aadhaar_order(self) -> None:
         if not hasattr(self, "stack_aadhaar"):
             return
-        indexes = self._aadhaar_row_indexes()
+        if not self.stack_aadhaar.isChecked():
+            for item in self.items:
+                if item.result is not None:
+                    item.result.pair_order = 0
+            self._sync_aadhaar_buttons()
+            return
+        pair = self._aadhaar_pair_indexes()
         for item in self.items:
-            if item.result is not None and not self.stack_aadhaar.isChecked():
+            if item.result is not None:
                 item.result.pair_order = 0
-        if self.stack_aadhaar.isChecked() and len(indexes) == 2:
-            for order, index in enumerate(indexes, start=1):
-                result = self.items[index].result
-                if result is not None:
-                    result.pair_order = order
+        for order, index in enumerate(pair, start=1):
+            item = self.items[index]
+            item.locked_type = DocumentType.AADHAAR
+            if item.result is not None:
+                item.result.document_type = DocumentType.AADHAAR
+                item.result.needs_type_review = False
+                item.result.type_source = "manual"
+                item.result.pair_order = order
+            self.table.blockSignals(True)
+            self._refresh_row(index)
+            self.table.blockSignals(False)
         self._sync_aadhaar_buttons()
 
     def _sync_aadhaar_buttons(self) -> None:
         if not hasattr(self, "swap_aadhaar"):
             return
-        self.swap_aadhaar.setEnabled(len(self._aadhaar_row_indexes()) == 2)
+        self.swap_aadhaar.setEnabled(len(self._aadhaar_pair_indexes()) == 2)
 
     def _stack_toggled(self) -> None:
         if self._building:
             return
         self._mark_aadhaar_order()
-        indexes = self._aadhaar_row_indexes()
+        indexes = self._aadhaar_pair_indexes()
         if not self.stack_aadhaar.isChecked():
             self.status_label.setText("Aadhaar pages will export separately.")
             return
         if len(indexes) != 2:
             self.status_label.setText(
-                "Set exactly two kept rows to Aadhaar. The upper of those rows is the front and the lower is the back."
+                "Keep exactly two images, or set two rows to Aadhaar Card. "
+                "The upper row is the front and the lower row is the back."
             )
             return
         self.status_label.setText(
-            "Export will put the upper Aadhaar row on top and the lower row on the bottom of one page."
+            "Export will put the upper row on top and the lower row on the bottom of "
+            "Processed\\JPGs\\Aadhaar_front_and_back.jpg."
         )
 
     def _swap_aadhaar(self) -> None:
-        indexes = self._aadhaar_row_indexes()
+        indexes = self._aadhaar_pair_indexes()
         if len(indexes) != 2:
-            self.status_label.setText("Swap needs exactly two kept Aadhaar rows.")
+            self.status_label.setText("Swap needs exactly two kept rows.")
             return
         first, second = indexes
         self.items[first], self.items[second] = self.items[second], self.items[first]

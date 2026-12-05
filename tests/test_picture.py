@@ -96,6 +96,54 @@ def test_two_aadhaar_images_export_as_one_page(tmp_path: Path) -> None:
     assert int(pixels[2, 2, 0]) > int(pixels[-3, 2, 0])
 
 
+def test_two_kept_unknown_images_become_one_aadhaar_page(tmp_path: Path) -> None:
+    pages = []
+    for name, color in (("WhatsApp1.jpg", (0, 0, 200)), ("WhatsApp2.jpg", (200, 0, 0))):
+        pages.append(
+            PageResult(
+                source_path=tmp_path / name,
+                sha256="c" * 64,
+                processed_bgr=np.full((100, 80, 3), color, np.uint8),
+                document_type=DocumentType.UNKNOWN,
+                needs_type_review=True,
+                status=ValidationStatus.REVIEW,
+            )
+        )
+    settings = ProcessSettings(use_ocr=False, export_jpg=True, stack_aadhaar=True, page_grouping="per_file")
+    output = tmp_path / "out"
+    export_batch(pages, output, settings)
+    export_batch(pages, output, settings)
+    pdfs = list((output / "PDFs").glob("*.pdf"))
+    jpgs = list((output / "JPGs").glob("*.jpg"))
+    assert [path.name for path in pdfs] == ["Aadhaar_front_and_back.pdf"]
+    assert [path.name for path in jpgs] == ["Aadhaar_front_and_back.jpg"]
+    assert pymupdf.open(pdfs[0]).page_count == 1
+
+
+def test_extra_document_stays_out_of_the_aadhaar_page(tmp_path: Path) -> None:
+    def page(name: str, document_type: DocumentType) -> PageResult:
+        return PageResult(
+            source_path=tmp_path / name,
+            sha256="d" * 64,
+            processed_bgr=np.full((90, 70, 3), 180, np.uint8),
+            document_type=document_type,
+            needs_type_review=False,
+            status=ValidationStatus.OK,
+        )
+
+    export_batch(
+        [
+            page("front.png", DocumentType.AADHAAR),
+            page("back.png", DocumentType.AADHAAR),
+            page("bonafide.png", DocumentType.BONAFIDE),
+        ],
+        tmp_path / "out",
+        ProcessSettings(use_ocr=False, export_jpg=False, stack_aadhaar=True),
+    )
+    names = sorted(path.name for path in (tmp_path / "out" / "PDFs").glob("*.pdf"))
+    assert names == ["Aadhaar_front_and_back.pdf", "Bonafide.pdf"]
+
+
 def test_passport_edge_crop_is_what_gets_exported(tmp_path: Path) -> None:
     source = np.zeros((120, 80, 3), np.uint8)
     source[:, 40:] = (255, 0, 0)

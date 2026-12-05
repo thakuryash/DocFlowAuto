@@ -117,7 +117,8 @@ def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, err
             for item in group:
                 errors[item.item_id].append("A page had no processed image, so its PDF was not written.")
             continue
-        if len(images) == 1 and len(group) == 2:
+        stacked = _is_stacked_aadhaar(group, images, settings)
+        if stacked:
             for item in group:
                 reviews[item.item_id].append(
                     "Aadhaar front is on the top and the back is on the bottom of one page."
@@ -132,7 +133,10 @@ def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, err
             for item in group:
                 errors[item.item_id].append(message)
             continue
-        destination = unique_path(pdf_dir, _pdf_name(group[0], profiles))
+        if stacked:
+            destination = pdf_dir / f"{STACKED_AADHAAR_NAME}.pdf"
+        else:
+            destination = unique_path(pdf_dir, _pdf_name(group[0], profiles))
         try:
             written = write_export_bytes(destination, built.data, sources, pdf_limit)
         except ExportError as exc:
@@ -152,7 +156,7 @@ def _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, r
     jpeg_limit, _pdf_limit = _document_byte_limits(settings)
     for group in _groups(items, settings):
         images = _images_for_group(group, settings)
-        stacked = len(images) == 1 and len(group) > 1
+        stacked = _is_stacked_aadhaar(group, images, settings)
         owners = [group[0]] if stacked else [item for item in group if item.processed_bgr is not None]
         pages = images
         for index, (item, image) in enumerate(zip(owners, pages), start=1):
@@ -170,8 +174,11 @@ def _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, r
                         "without dropping below the minimum quality."
                     )
                 continue
-            filename = _jpg_name(item, profiles, index, 1 if stacked else len(group))
-            destination = unique_path(jpg_dir, filename)
+            if stacked:
+                destination = jpg_dir / f"{STACKED_AADHAAR_NAME}.jpg"
+            else:
+                filename = _jpg_name(item, profiles, index, len(group))
+                destination = unique_path(jpg_dir, filename)
             try:
                 written = write_export_bytes(destination, fitted.data, sources, jpeg_limit)
             except ExportError as exc:
@@ -304,23 +311,35 @@ def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -
         )
 
 
-def _assign_aadhaar_order(items: list[PageResult], settings: ProcessSettings) -> None:
-    """The first Aadhaar row is the front. The second row is the back."""
+STACKED_AADHAAR_NAME = "Aadhaar_front_and_back"
 
+
+def _assign_aadhaar_order(items: list[PageResult], settings: ProcessSettings) -> None:
+    """Pick the front and the back when one Aadhaar page was requested.
+
+    Two kept images are enough. A phone photo often stays Unknown, and the
+    one-page box is what tells us those two rows are the card. Extra kept
+    rows are left alone unless exactly two of them are already Aadhaar.
+    """
+
+    for item in items:
+        item.pair_order = 0
     if not settings.stack_aadhaar:
         return
-    chosen = [
+    eligible = [
         item
         for item in items
-        if item.document_type == DocumentType.AADHAAR
-        and not item.exclude_from_export
+        if not item.exclude_from_export
         and not item.signed_pdf
         and item.processed_bgr is not None
+        and item.document_type != DocumentType.PASSPORT_PHOTO
     ]
-    if len(chosen) != 2 or any(item.pair_order for item in chosen):
-        return
-    chosen[0].pair_order = 1
-    chosen[1].pair_order = 2
+    typed = [item for item in eligible if item.document_type == DocumentType.AADHAAR]
+    chosen = typed if len(typed) == 2 else eligible if len(eligible) == 2 else []
+    for order, item in enumerate(chosen, start=1):
+        item.document_type = DocumentType.AADHAAR
+        item.needs_type_review = False
+        item.pair_order = order
 
 
 def _document_byte_limits(settings: ProcessSettings) -> tuple[int, int]:
@@ -329,6 +348,15 @@ def _document_byte_limits(settings: ProcessSettings) -> tuple[int, int]:
     if settings.compress_target == "web":
         return min(settings.jpeg_max_bytes, 100_000), min(settings.pdf_max_bytes, 500_000)
     return settings.jpeg_max_bytes, settings.pdf_max_bytes
+
+
+def _is_stacked_aadhaar(group: list[PageResult], images: list[np.ndarray], settings: ProcessSettings) -> bool:
+    return bool(
+        settings.stack_aadhaar
+        and len(group) == 2
+        and len(images) == 1
+        and all(item.pair_order for item in group)
+    )
 
 
 def _images_for_group(group: list[PageResult], settings: ProcessSettings) -> list[np.ndarray]:
@@ -358,11 +386,13 @@ def _groups(items: list[PageResult], settings: ProcessSettings) -> list[list[Pag
         if item.processed_bgr is None:
             continue
         active.append(item)
-    active.sort(key=lambda item: (item.source_path.name.lower(), item.page_index, str(item.source_path)))
+    active.sort(key=lambda item: (item.pair_order or 99, item.source_path.name.lower(), item.page_index))
     grouped: list[list[PageResult]] = []
     index: dict[tuple, int] = {}
     for item in active:
-        if settings.page_grouping == "per_file" or item.document_type == DocumentType.UNKNOWN:
+        if settings.stack_aadhaar and item.pair_order:
+            key = (DocumentType.AADHAAR, "__front_back__")
+        elif settings.page_grouping == "per_file" or item.document_type == DocumentType.UNKNOWN:
             key = (item.document_type, str(item.source_path.resolve()))
         else:
             key = (item.document_type, "")
