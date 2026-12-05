@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -54,6 +55,34 @@ from DocFLowAuto.picture import render_photo
 from DocFLowAuto.ocr import ocr_status
 
 
+class Section(QWidget):
+    """A titled block on the right. The header hides or shows the settings under it."""
+
+    def __init__(self, title: str, content: QWidget, opened: bool = True) -> None:
+        super().__init__()
+        self._title = title
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 4)
+        layout.setSpacing(0)
+        self.toggle = QPushButton()
+        self.toggle.setObjectName("sectionToggle")
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(opened)
+        self.toggle.toggled.connect(self._toggled)
+        self.body = content
+        self.body.setVisible(opened)
+        self._retitle(opened)
+        layout.addWidget(self.toggle)
+        layout.addWidget(self.body)
+
+    def _toggled(self, opened: bool) -> None:
+        self.body.setVisible(opened)
+        self._retitle(opened)
+
+    def _retitle(self, opened: bool) -> None:
+        self.toggle.setText(("Hide  " if opened else "Show  ") + self._title)
+
+
 @dataclass
 class BatchItem:
     page: LoadedPage
@@ -68,7 +97,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"DocFlow Auto {__version__}")
-        self.resize(1280, 820)
+        self.resize(1480, 940)
         self.setAcceptDrops(True)
         defaults, self.profiles = load_app_config()
         self.items: list[BatchItem] = []
@@ -85,11 +114,11 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         layout.addLayout(self._toolbar())
-        splitter = QSplitter()
-        splitter.addWidget(self._table_panel())
-        splitter.addWidget(self._preview_panel(defaults))
-        splitter.setStretchFactor(1, 2)
-        layout.addWidget(splitter, stretch=1)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._edit_page(defaults), "Edit")
+        self.tabs.addTab(self._preview_all_page(), "Preview all")
+        self.tabs.currentChanged.connect(self._tab_changed)
+        layout.addWidget(self.tabs, stretch=1)
         self.progress = QProgressBar()
         self.progress.setValue(0)
         self.status_label = QLabel("Open a folder of scans, or drop it here. Originals are not changed.")
@@ -137,47 +166,107 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
         return panel
 
-    def _preview_panel(self, defaults: ProcessSettings) -> QWidget:
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        views = QSplitter()
+    def _edit_page(self, defaults: ProcessSettings) -> QWidget:
+        """Files on the left, a large crop in the middle, settings down the right."""
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        files = self._table_panel()
+        files.setMinimumWidth(240)
+        images = self._image_stage()
+        settings = self._settings_column(defaults)
+        settings.setMinimumWidth(300)
+        settings.setMaximumWidth(420)
+        splitter.addWidget(files)
+        splitter.addWidget(images)
+        splitter.addWidget(settings)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([280, 860, 340])
+        layout.addWidget(splitter)
+        self._active_target = "photo"
+        return page
+
+    def _image_stage(self) -> QWidget:
+        stage = QWidget()
+        layout = QVBoxLayout(stage)
+        views = QSplitter(Qt.Orientation.Horizontal)
+        views.setChildrenCollapsible(False)
         self.corner_canvas = EditCanvas()
         self.corner_canvas.mode = "corners"
+        self.corner_canvas.setMinimumSize(260, 360)
         self.corner_canvas.corners_edited.connect(self._corners_edited)
         self.photo_canvas = EditCanvas()
         self.photo_canvas.mode = "rect"
+        self.photo_canvas.setMinimumSize(480, 420)
         self.photo_canvas.rect_edited.connect(self._rect_edited)
-        views.addWidget(self._labeled("Page corners", self.corner_canvas))
-        views.addWidget(self._labeled("Processed page and photograph crop", self.photo_canvas))
+        corners = self._labeled("Page corners", self.corner_canvas)
+        corners.setMaximumWidth(340)
+        views.addWidget(corners)
+        views.addWidget(self._labeled("Drag the blue box to crop the photograph", self.photo_canvas))
+        views.setStretchFactor(0, 1)
+        views.setStretchFactor(1, 3)
         layout.addWidget(views, stretch=1)
+        photo_row = QHBoxLayout()
         self.photo_label = QLabel("Passport photo")
         self.photo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.photo_label.setMinimumHeight(120)
+        self.photo_label.setMinimumSize(120, 130)
+        self.photo_label.setMaximumHeight(160)
         self.photo_size = QLabel("")
-        self.photo_size.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.photo_label)
-        layout.addWidget(self.photo_size)
+        self.photo_size.setWordWrap(True)
+        caption = QVBoxLayout()
+        caption.addWidget(QLabel("Passport photo"))
+        caption.addWidget(self.photo_size)
+        caption.addStretch(1)
+        photo_row.addWidget(self.photo_label)
+        photo_row.addLayout(caption, stretch=1)
+        layout.addLayout(photo_row)
+        return stage
+
+    def _settings_column(self, defaults: ProcessSettings) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         host = QWidget()
         host_layout = QVBoxLayout(host)
-        host_layout.setContentsMargins(0, 0, 0, 0)
-        host_layout.addWidget(self._picture_box())
-        host_layout.addWidget(self._controls(defaults))
+        host_layout.setContentsMargins(4, 4, 4, 4)
+        host_layout.addWidget(Section("Picture", self._picture_box(), True))
+        host_layout.addWidget(Section("Page adjustments", self._controls(defaults), True))
         host_layout.addStretch(1)
         scroll.setWidget(host)
+        return scroll
+
+    def _preview_all_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        note = QLabel("Every page in this batch, after processing. Click a page to edit it. Nothing is exported from here.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.preview_grid = QGridLayout()
+        self.preview_grid.setSpacing(12)
+        host = QWidget()
+        host.setLayout(self.preview_grid)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(host)
         layout.addWidget(scroll, stretch=1)
-        self._active_target = "photo"
-        return panel
+        self._fill_preview_all()
+        return page
 
     def _controls(self, defaults: ProcessSettings) -> QWidget:
-        box = QGroupBox("Adjustments")
+        box = QWidget()
         outer = QVBoxLayout(box)
-        outer.setContentsMargins(12, 20, 12, 12)
+        outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(8)
-        rotate_row = QHBoxLayout()
-        rotate_row.setSpacing(8)
+        actions = QGridLayout()
+        actions.setHorizontalSpacing(8)
+        actions.setVerticalSpacing(6)
         left = QPushButton("Rotate left")
         right = QPushButton("Rotate right")
         reset = QPushButton("Use automatic crop")
@@ -188,11 +277,9 @@ class MainWindow(QMainWindow):
         reset.clicked.connect(self._reset_crop)
         flip_h.clicked.connect(lambda: self._flip(horizontal=True))
         flip_v.clicked.connect(lambda: self._flip(horizontal=False))
-        for button in (left, right, flip_h, flip_v, reset):
-            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            rotate_row.addWidget(button)
-        rotate_row.addStretch(1)
-        outer.addLayout(rotate_row)
+        for index, button in enumerate((left, right, flip_h, flip_v, reset)):
+            actions.addWidget(button, index // 2, index % 2)
+        outer.addLayout(actions)
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(12)
@@ -253,9 +340,9 @@ class MainWindow(QMainWindow):
 
     def _picture_box(self) -> QWidget:
         self._building = True
-        box = QGroupBox("Picture")
+        box = QWidget()
         outer = QVBoxLayout(box)
-        outer.setContentsMargins(12, 20, 12, 12)
+        outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(8)
         self.picture_target = QComboBox()
         self.picture_target.addItem("Passport photo", "photo")
@@ -385,19 +472,20 @@ class MainWindow(QMainWindow):
             QMainWindow, QWidget { background: #f7f4ee; color: #1c2430; font-size: 13px; }
             QPushButton { background: #1f4b99; color: white; padding: 6px 12px; border: none; border-radius: 4px; }
             QPushButton:disabled { background: #9aa6b8; }
-            QGroupBox {
+            QPushButton#sectionToggle {
+                background: #efeae2;
+                color: #1c2430;
+                text-align: left;
                 font-weight: 600;
+                padding: 8px 10px;
                 border: 1px solid #d9d2c5;
                 border-radius: 4px;
-                margin-top: 14px;
-                padding-top: 8px;
             }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                left: 10px;
-                padding: 0 4px;
-            }
+            QPushButton#sectionToggle:checked { background: #e4ecf8; }
+            QTabWidget::pane { border: 1px solid #d9d2c5; background: #f7f4ee; }
+            QTabBar::tab { background: #efeae2; color: #1c2430; padding: 8px 16px; margin-right: 2px; }
+            QTabBar::tab:selected { background: #1f4b99; color: white; }
+            QFrame#previewCard { background: white; border: 1px solid #d9d2c5; border-radius: 6px; }
             QTableWidget { background: white; }
             QScrollArea { background: #f7f4ee; border: none; }
             QProgressBar { border: 1px solid #d9d2c5; height: 14px; }
@@ -445,6 +533,68 @@ class MainWindow(QMainWindow):
         self.photo_label.setText("No passport photograph on this page")
         self.photo_size.setText("")
         self.progress.setValue(0)
+        self._fill_preview_all()
+
+    def _tab_changed(self, _index: int) -> None:
+        if self.tabs.tabText(self.tabs.currentIndex()) == "Preview all":
+            self._fill_preview_all()
+
+    def _fill_preview_all(self) -> None:
+        if not hasattr(self, "preview_grid"):
+            return
+        while self.preview_grid.count():
+            item = self.preview_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if not self.items:
+            empty = QLabel("Open a folder and process it. Every page will show here before you export.")
+            empty.setWordWrap(True)
+            self.preview_grid.addWidget(empty, 0, 0)
+            return
+        columns = 3
+        for index, item in enumerate(self.items):
+            self.preview_grid.addWidget(self._preview_card(index, item), index // columns, index % columns)
+        self.preview_grid.setColumnStretch(columns, 1)
+
+    def _preview_card(self, index: int, item: BatchItem) -> QWidget:
+        card = QFrame()
+        card.setObjectName("previewCard")
+        card.setMinimumWidth(220)
+        card.setMaximumWidth(340)
+        layout = QVBoxLayout(card)
+        image = None
+        if item.result is not None and item.result.processed_bgr is not None:
+            image = item.result.processed_bgr
+        elif item.page.image_bgr is not None:
+            image = item.page.image_bgr
+        picture = QLabel()
+        picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        picture.setMinimumHeight(180)
+        if image is not None:
+            picture.setPixmap(bgr_to_pixmap(image, 360))
+        else:
+            picture.setText("No preview")
+        layout.addWidget(picture)
+        result = item.result
+        document_type = result.document_type if result else DocumentType.UNKNOWN
+        status = result.status.value if result else "not processed"
+        layout.addWidget(QLabel(item.page.source_path.name))
+        layout.addWidget(QLabel(f"Page {item.page.page_index + 1} · {display_name(document_type, self.profiles)} · {status}"))
+        if result is not None and result.photo_bgr is not None:
+            layout.addWidget(QLabel("Passport photo is ready"))
+        open_button = QPushButton("Edit this page")
+        open_button.clicked.connect(lambda _checked=False, row=index: self._open_for_edit(row))
+        layout.addWidget(open_button)
+        return card
+
+    def _open_for_edit(self, row: int) -> None:
+        if not 0 <= row < len(self.items):
+            return
+        self.tabs.setCurrentIndex(0)
+        self.table.selectRow(row)
+        self._selected = row
+        self._show_item(self.items[row])
 
     def _choose_files(self) -> None:
         chosen, _filter = QFileDialog.getOpenFileNames(
@@ -485,6 +635,7 @@ class MainWindow(QMainWindow):
             )
         self.items.append(item)
         self._refresh_table()
+        self._fill_preview_all()
 
     def _process(self, only_selected: bool) -> None:
         if self._worker is not None:
@@ -524,6 +675,7 @@ class MainWindow(QMainWindow):
         if index == self._selected:
             self._show_item(item)
         self._mark_aadhaar_order()
+        self._fill_preview_all()
 
     def _duplicates_ready(self, run_id: int, groups) -> None:
         if run_id != self._run_id:
@@ -1153,6 +1305,7 @@ class MainWindow(QMainWindow):
         del self.items[self._selected]
         self._selected = -1
         self._refresh_table()
+        self._fill_preview_all()
 
     def _open_output(self) -> None:
         if self.folder is None:

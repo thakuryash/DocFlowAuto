@@ -7,7 +7,7 @@ Nothing is uploaded. There is no cloud API, no telemetry, and no automatic form 
 ## What you do
 
 1. Open a folder of JPG, JPEG, PNG, WEBP, or PDF scans, or drop the folder on the window. **Open folder** starts a new list. The previous export stays in its own `Processed` folder. **New batch** clears the list without picking a folder. **Add files** adds pages to the list already on screen. None of these delete the scans.
-2. Press **Process all**. Each page is classified, cropped, and shown next to the original.
+2. Press **Process all**. Each page is classified, cropped, and shown next to the original. **Edit** is the working view: the file list is on the left, the crop is the large center, and **Picture** and **Page adjustments** collapse down the right side. **Preview all** shows every page in the batch before you export. Click a page there to jump back to it.
 3. Correct anything the app was not sure about:
    - Choose the document type in the table. A page stays **Unknown** until a filename hint or a strong local keyword match is one-sided.
    - Drag the four page corners, then press **Reprocess selected**.

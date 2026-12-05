@@ -59,6 +59,31 @@ def test_select_all_and_remove_all_set_every_keep_box() -> None:
     app.processEvents()
 
 
+def test_preview_all_lists_every_page() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    from DocFLowAuto.gui.main_window import BatchItem
+    from DocFLowAuto.models import LoadedPage, ProcessSettings
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    image = np.full((30, 20, 3), 80, np.uint8)
+    window.items = [
+        BatchItem(page=LoadedPage(Path("one.jpg"), 0, image, "a" * 64, None), settings=ProcessSettings()),
+        BatchItem(page=LoadedPage(Path("two.jpg"), 0, image, "b" * 64, None), settings=ProcessSettings()),
+    ]
+    window.tabs.setCurrentIndex(1)
+    app.processEvents()
+    assert window.preview_grid.count() == 2
+    window._open_for_edit(1)
+    assert window.tabs.currentIndex() == 0
+    assert window._selected == 1
+    window.close()
+    app.processEvents()
+
+
 def test_window_opens_offscreen() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
@@ -68,5 +93,8 @@ def test_window_opens_offscreen() -> None:
     assert window.crop_left.minimum() == 0
     assert window.stack_aadhaar.text().startswith("Aadhaar")
     assert window.compress_target.findData("web") >= 0
+    assert window.tabs.count() == 2
+    assert window.tabs.tabText(1) == "Preview all"
+    assert window.photo_canvas.minimumHeight() >= 400
     window.close()
     app.processEvents()
