@@ -13,7 +13,7 @@ Nothing is uploaded. There is no cloud API, no telemetry, and no automatic form 
    - Drag the four page corners, then press **Reprocess selected**.
    - Drag the photograph rectangle when the portrait crop is wrong.
    - Rotate left or right if a page is still sideways.
-4. Uncheck **Keep** on a duplicate you do not want. Originals are never deleted.
+4. Uncheck **Keep** on a duplicate you do not want. **Select all** checks every row. **Remove all** clears every Keep box so export skips them. The rows stay in the list, and originals are never deleted.
 5. Use **Picture** when the passport crop is still wrong. Choose **Passport photo**, then set brightness, contrast, color amount, hue, and saturation. **Left**, **Right**, **Top**, and **Bottom** remove that many pixels from each edge. **Flip horizontal** and **Flip vertical** mirror it. **Resize** can stay on the original pixels, use a percent, or take a custom width and height. **Lock aspect ratio** keeps 35:45 while you type the width. The number under the photo is the JPEG size. Press **Apply picture** for the same tools on the whole page. **Compress** chooses **Document** (the portal limits) or **Web page** (a smaller file, long edge 1600, JPEG at most 100000 bytes, PDF at most 500000).
 6. For an Aadhaar card, set exactly two kept rows to **Aadhaar Card**. Edit each row, tick **Aadhaar one page, front on top**, and use **Swap front and back** if the lower row should be the front. Export writes one page: the upper row on top, the lower row on the bottom.
 7. Press **Export**. Files land in a `Processed` folder inside the folder you opened:

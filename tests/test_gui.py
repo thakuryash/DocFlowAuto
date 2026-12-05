@@ -33,6 +33,32 @@ def test_passport_size_is_shown_under_the_photo() -> None:
     app.processEvents()
 
 
+def test_select_all_and_remove_all_set_every_keep_box() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    from DocFLowAuto.gui.main_window import BatchItem
+    from DocFLowAuto.models import LoadedPage, ProcessSettings
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    image = np.full((20, 20, 3), 255, np.uint8)
+    window.items = [
+        BatchItem(page=LoadedPage(Path("one.jpg"), 0, image, "a" * 64, None), settings=ProcessSettings(), keep=True),
+        BatchItem(page=LoadedPage(Path("two.jpg"), 0, image, "b" * 64, None), settings=ProcessSettings(), keep=False),
+    ]
+    window._refresh_table()
+    window._set_keep_all(True)
+    assert [item.keep for item in window.items] == [True, True]
+    assert window.table.item(1, 0).checkState().name == "Checked"
+    window._set_keep_all(False)
+    assert [item.keep for item in window.items] == [False, False]
+    assert window.table.item(0, 0).checkState().name == "Unchecked"
+    window.close()
+    app.processEvents()
+
+
 def test_window_opens_offscreen() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()

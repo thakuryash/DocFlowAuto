@@ -127,9 +127,14 @@ class MainWindow(QMainWindow):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.itemChanged.connect(self._keep_changed)
         layout.addWidget(self.table)
+        select_all = QPushButton("Select all")
+        select_all.clicked.connect(lambda: self._set_keep_all(True))
+        remove_all = QPushButton("Remove all")
+        remove_all.clicked.connect(lambda: self._set_keep_all(False))
         remove = QPushButton("Remove from batch")
         remove.clicked.connect(self._remove_selected)
-        layout.addWidget(remove)
+        for button in (select_all, remove_all, remove):
+            layout.addWidget(button)
         return panel
 
     def _preview_panel(self, defaults: ProcessSettings) -> QWidget:
@@ -1056,7 +1061,21 @@ class MainWindow(QMainWindow):
         row = table_item.row()
         if 0 <= row < len(self.items):
             self.items[row].keep = table_item.checkState() == Qt.CheckState.Checked
-            self._sync_aadhaar_buttons()
+            self._mark_aadhaar_order()
+
+    def _set_keep_all(self, keep: bool) -> None:
+        """Check or clear every Keep box. The rows stay in the list."""
+
+        for item in self.items:
+            item.keep = keep
+        self._refresh_table()
+        self._mark_aadhaar_order()
+        if keep:
+            self.status_label.setText("Every row is checked. Export will include them.")
+        else:
+            self.status_label.setText(
+                "Every Keep box is cleared. Export will skip these rows. The files stay in the list."
+            )
 
     def _type_changed(self, row: int, combo: QComboBox) -> None:
         if row >= len(self.items):
