@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -23,9 +23,11 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSpinBox,
+    QGridLayout,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -44,9 +46,11 @@ from DocFLowAuto.models import (
     DocumentType,
     LoadedPage,
     PageResult,
+    PictureEdits,
     ProcessSettings,
     ValidationStatus,
 )
+from DocFLowAuto.picture import render_photo
 from DocFLowAuto.ocr import ocr_status
 
 
@@ -57,6 +61,7 @@ class BatchItem:
     locked_type: DocumentType | None = None
     result: PageResult | None = None
     keep: bool = True
+    photo_edits: PictureEdits = field(default_factory=PictureEdits)
 
 
 class MainWindow(QMainWindow):
@@ -147,7 +152,18 @@ class MainWindow(QMainWindow):
         self.photo_size.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.photo_label)
         layout.addWidget(self.photo_size)
-        layout.addWidget(self._controls(defaults))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        host = QWidget()
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.addWidget(self._picture_box())
+        host_layout.addWidget(self._controls(defaults))
+        host_layout.addStretch(1)
+        scroll.setWidget(host)
+        layout.addWidget(scroll, stretch=1)
+        self._active_target = "photo"
         return panel
 
     def _controls(self, defaults: ProcessSettings) -> QWidget:
@@ -160,10 +176,14 @@ class MainWindow(QMainWindow):
         left = QPushButton("Rotate left")
         right = QPushButton("Rotate right")
         reset = QPushButton("Use automatic crop")
+        flip_h = QPushButton("Flip horizontal")
+        flip_v = QPushButton("Flip vertical")
         left.clicked.connect(lambda: self._rotate(-1))
         right.clicked.connect(lambda: self._rotate(1))
         reset.clicked.connect(self._reset_crop)
-        for button in (left, right, reset):
+        flip_h.clicked.connect(lambda: self._flip(horizontal=True))
+        flip_v.clicked.connect(lambda: self._flip(horizontal=False))
+        for button in (left, right, flip_h, flip_v, reset):
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             rotate_row.addWidget(button)
         rotate_row.addStretch(1)
@@ -203,12 +223,6 @@ class MainWindow(QMainWindow):
             form.addRow(box_widget)
         self.grayscale.stateChanged.connect(self._personal_changed)
         self.extract_photo.stateChanged.connect(self._personal_changed)
-        self.brightness = self._slider(-40, 40)
-        self.contrast = self._slider(-40, 40)
-        self.brightness.sliderReleased.connect(self._personal_changed)
-        self.contrast.sliderReleased.connect(self._personal_changed)
-        form.addRow("Brightness", self.brightness)
-        form.addRow("Contrast", self.contrast)
         self.jpeg_limit = self._bytes(defaults.jpeg_max_bytes)
         self.pdf_limit = self._bytes(defaults.pdf_max_bytes)
         self.photo_limit = self._bytes(defaults.photo_max_bytes)
@@ -232,6 +246,110 @@ class MainWindow(QMainWindow):
         outer.addLayout(reprocess_row)
         return box
 
+    def _picture_box(self) -> QWidget:
+        self._building = True
+        box = QGroupBox("Picture")
+        outer = QVBoxLayout(box)
+        outer.setContentsMargins(12, 20, 12, 12)
+        outer.setSpacing(8)
+        self.picture_target = QComboBox()
+        self.picture_target.addItem("Passport photo", "photo")
+        self.picture_target.addItem("This page", "page")
+        self.picture_target.currentIndexChanged.connect(self._target_changed)
+        target_row = QHBoxLayout()
+        target_row.addWidget(QLabel("Edit"))
+        target_row.addWidget(self.picture_target, stretch=1)
+        outer.addLayout(target_row)
+        self.original_size = QLabel("Original size appears after processing.")
+        outer.addWidget(self.original_size)
+        self.brightness = self._slider(-100, 100)
+        self.contrast = self._slider(-100, 100)
+        self.color_amount = self._slider(0, 200)
+        self.color_amount.setValue(100)
+        self.hue = self._slider(-180, 180)
+        self.saturation = self._slider(-100, 100)
+        for slider in (self.brightness, self.contrast, self.color_amount, self.hue, self.saturation):
+            slider.sliderReleased.connect(self._picture_changed)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(6)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.addRow("Brightness", self.brightness)
+        form.addRow("Contrast", self.contrast)
+        form.addRow("Color amount", self.color_amount)
+        form.addRow("Hue", self.hue)
+        form.addRow("Saturation", self.saturation)
+        outer.addLayout(form)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self.crop_left = self._spin(0, 0, 4000)
+        self.crop_right = self._spin(0, 0, 4000)
+        self.crop_top = self._spin(0, 0, 4000)
+        self.crop_bottom = self._spin(0, 0, 4000)
+        for label, widget, row, column in (
+            ("Left", self.crop_left, 0, 0),
+            ("Right", self.crop_right, 0, 2),
+            ("Top", self.crop_top, 1, 0),
+            ("Bottom", self.crop_bottom, 1, 2),
+        ):
+            grid.addWidget(QLabel(label), row, column)
+            grid.addWidget(widget, row, column + 1)
+            widget.editingFinished.connect(self._picture_changed)
+        outer.addLayout(grid)
+        self.resize_mode = QComboBox()
+        self.resize_mode.addItem("Original pixels", "original")
+        self.resize_mode.addItem("Percent", "percent")
+        self.resize_mode.addItem("Custom width and height", "pixels")
+        self.resize_mode.currentIndexChanged.connect(self._resize_mode_changed)
+        self.resize_percent = self._spin(100, 10, 400)
+        self.custom_width = self._spin(350, 16, 4000)
+        self.custom_height = self._spin(450, 16, 4000)
+        self.lock_aspect = QCheckBox("Lock aspect ratio")
+        self.lock_aspect.setChecked(True)
+        self.resize_percent.editingFinished.connect(self._picture_changed)
+        self.custom_width.valueChanged.connect(self._width_edited)
+        self.custom_width.editingFinished.connect(self._picture_changed)
+        self.custom_height.editingFinished.connect(self._picture_changed)
+        self.lock_aspect.stateChanged.connect(self._picture_changed)
+        resize = QFormLayout()
+        resize.setContentsMargins(0, 0, 0, 0)
+        resize.addRow("Resize", self.resize_mode)
+        resize.addRow("Percent", self.resize_percent)
+        resize.addRow("Width", self.custom_width)
+        resize.addRow("Height", self.custom_height)
+        resize.addRow(self.lock_aspect)
+        outer.addLayout(resize)
+        self.compress_target = QComboBox()
+        self.compress_target.addItem("Document", "document")
+        self.compress_target.addItem("Web page", "web")
+        compress = QFormLayout()
+        compress.setContentsMargins(0, 0, 0, 0)
+        compress.addRow("Compress", self.compress_target)
+        outer.addLayout(compress)
+        apply_row = QHBoxLayout()
+        apply_picture = QPushButton("Apply picture")
+        apply_picture.clicked.connect(self._apply_picture)
+        apply_picture.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        apply_row.addWidget(apply_picture)
+        apply_row.addStretch(1)
+        outer.addLayout(apply_row)
+        self.stack_aadhaar = QCheckBox("Aadhaar one page, front on top")
+        self.stack_aadhaar.stateChanged.connect(self._stack_toggled)
+        outer.addWidget(self.stack_aadhaar)
+        swap_row = QHBoxLayout()
+        self.swap_aadhaar = QPushButton("Swap front and back")
+        self.swap_aadhaar.clicked.connect(self._swap_aadhaar)
+        self.swap_aadhaar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.swap_aadhaar.setEnabled(False)
+        swap_row.addWidget(self.swap_aadhaar)
+        swap_row.addStretch(1)
+        outer.addLayout(swap_row)
+        self._resize_mode_changed()
+        self._building = False
+        return box
+
     def _labeled(self, title: str, widget: QWidget) -> QWidget:
         wrap = QWidget()
         layout = QVBoxLayout(wrap)
@@ -246,10 +364,14 @@ class MainWindow(QMainWindow):
         return slider
 
     def _bytes(self, value: int, low: int = 1000, high: int = 5_000_000) -> QSpinBox:
+        box = self._spin(value, low, high)
+        box.setSingleStep(1000)
+        return box
+
+    def _spin(self, value: int, low: int, high: int) -> QSpinBox:
         box = QSpinBox()
         box.setRange(low, high)
         box.setValue(value)
-        box.setSingleStep(1000)
         return box
 
     def _apply_style(self) -> None:
@@ -272,6 +394,7 @@ class MainWindow(QMainWindow):
                 padding: 0 4px;
             }
             QTableWidget { background: white; }
+            QScrollArea { background: #f7f4ee; border: none; }
             QProgressBar { border: 1px solid #d9d2c5; height: 14px; }
             QProgressBar::chunk { background: #1f4b99; }
             """
@@ -387,10 +510,15 @@ class MainWindow(QMainWindow):
     def _item_ready(self, run_id: int, index: int, result: PageResult) -> None:
         if run_id != self._run_id or index >= len(self.items):
             return
-        self.items[index].result = result
+        item = self.items[index]
+        result.photo_edits = item.photo_edits
+        if result.photo_source_bgr is not None:
+            result.photo_bgr = render_photo(result.photo_source_bgr, item.photo_edits, item.settings)
+        item.result = result
         self._refresh_row(index)
         if index == self._selected:
-            self._show_item(self.items[index])
+            self._show_item(item)
+        self._mark_aadhaar_order()
 
     def _duplicates_ready(self, run_id: int, groups) -> None:
         if run_id != self._run_id:
@@ -557,8 +685,7 @@ class MainWindow(QMainWindow):
         self.extract_photo.setChecked(
             not item.settings.suppress_photo and (item.settings.extract_photo or _type_extracts(item, self.profiles))
         )
-        self.brightness.setValue(item.settings.brightness)
-        self.contrast.setValue(item.settings.contrast)
+        self._load_picture_controls()
         self._building = False
 
     def _corners_edited(self, corners) -> None:
@@ -582,10 +709,253 @@ class MainWindow(QMainWindow):
         item = self._current()
         if item is None:
             return
+        if self._editing_photo():
+            self._store_picture()
+            item.photo_edits.turns = (item.photo_edits.turns + direction) % 4
+            self._refresh_photo_preview()
+            return
+        self._store_picture()
         item.settings.clockwise_turns = (item.settings.clockwise_turns + direction) % 4
         item.settings.manual_corners = None
         item.settings.manual_photo_rect = None
         self._process(only_selected=True)
+
+    def _flip(self, horizontal: bool) -> None:
+        item = self._current()
+        if item is None:
+            return
+        self._store_picture()
+        edits = item.photo_edits if self._editing_photo() else item.settings.picture
+        if horizontal:
+            edits.flip_horizontal = not edits.flip_horizontal
+        else:
+            edits.flip_vertical = not edits.flip_vertical
+        if self._editing_photo():
+            self._refresh_photo_preview()
+            return
+        self._process(only_selected=True)
+
+    def _editing_photo(self) -> bool:
+        return hasattr(self, "picture_target") and self.picture_target.currentData() == "photo"
+
+    def _edits_for(self, item: BatchItem, target: str | None = None) -> PictureEdits:
+        chosen = target or ("photo" if self._editing_photo() else "page")
+        if chosen == "photo":
+            return item.photo_edits
+        return item.settings.picture
+
+    def _store_picture(self, target: str | None = None) -> None:
+        if self._building or not hasattr(self, "crop_left"):
+            return
+        item = self._current()
+        if item is None:
+            return
+        chosen = target or ("photo" if self._editing_photo() else "page")
+        edits = self._edits_for(item, chosen)
+        edits.color_amount = self.color_amount.value()
+        edits.hue = self.hue.value()
+        edits.saturation = self.saturation.value()
+        edits.crop_left = self.crop_left.value()
+        edits.crop_right = self.crop_right.value()
+        edits.crop_top = self.crop_top.value()
+        edits.crop_bottom = self.crop_bottom.value()
+        edits.resize_mode = self.resize_mode.currentData()
+        edits.percent = self.resize_percent.value()
+        edits.width = self.custom_width.value()
+        edits.height = self.custom_height.value()
+        edits.lock_aspect = self.lock_aspect.isChecked()
+        if chosen == "photo":
+            edits.brightness = self.brightness.value()
+            edits.contrast = self.contrast.value()
+            if item.result is not None:
+                item.result.photo_edits = item.photo_edits
+        else:
+            edits.brightness = 0
+            edits.contrast = 0
+            item.settings.brightness = self.brightness.value()
+            item.settings.contrast = self.contrast.value()
+
+    def _load_picture_controls(self) -> None:
+        item = self._current()
+        if item is None or not hasattr(self, "crop_left"):
+            return
+        edits = self._edits_for(item)
+        self._building = True
+        if self._editing_photo():
+            self.brightness.setValue(edits.brightness)
+            self.contrast.setValue(edits.contrast)
+        else:
+            self.brightness.setValue(item.settings.brightness)
+            self.contrast.setValue(item.settings.contrast)
+        self.color_amount.setValue(edits.color_amount)
+        self.hue.setValue(edits.hue)
+        self.saturation.setValue(edits.saturation)
+        self.crop_left.setValue(edits.crop_left)
+        self.crop_right.setValue(edits.crop_right)
+        self.crop_top.setValue(edits.crop_top)
+        self.crop_bottom.setValue(edits.crop_bottom)
+        mode_index = max(0, self.resize_mode.findData(edits.resize_mode))
+        self.resize_mode.setCurrentIndex(mode_index)
+        self.resize_percent.setValue(edits.percent)
+        self.custom_width.setValue(edits.width or self.custom_width.value())
+        self.custom_height.setValue(edits.height or self.custom_height.value())
+        self.lock_aspect.setChecked(edits.lock_aspect)
+        self.original_size.setText(self._original_size_text(item))
+        self._resize_mode_changed()
+        self._building = False
+
+    def _original_size_text(self, item: BatchItem) -> str:
+        image = None
+        if self._editing_photo() and item.result is not None and item.result.photo_source_bgr is not None:
+            image = item.result.photo_source_bgr
+        elif item.result is not None and item.result.processed_bgr is not None:
+            image = item.result.processed_bgr
+        else:
+            image = item.page.image_bgr
+        if image is None:
+            return "Original size appears after processing."
+        height, width = image.shape[:2]
+        return f"Original {width} × {height} px"
+
+    def _picture_changed(self) -> None:
+        if self._building:
+            return
+        self._store_picture()
+        if self._editing_photo():
+            self._refresh_photo_preview()
+        else:
+            self.status_label.setText("Picture settings saved. Press Apply picture to update this page.")
+
+    def _apply_picture(self) -> None:
+        self._store_picture()
+        if self._editing_photo():
+            self._refresh_photo_preview()
+            return
+        self._process(only_selected=True)
+
+    def _refresh_photo_preview(self) -> None:
+        item = self._current()
+        if item is None or item.result is None:
+            self.status_label.setText("Process the page before editing the passport photo.")
+            return
+        result = item.result
+        source = result.photo_source_bgr if result.photo_source_bgr is not None else result.photo_bgr
+        if source is None:
+            self.status_label.setText(
+                "No passport photograph yet. Draw the rectangle, or tick Look for a passport photograph, then reprocess."
+            )
+            return
+        result.photo_edits = item.photo_edits
+        tuned = replace(
+            item.settings,
+            photo_width=self.photo_width.value(),
+            photo_height=self.photo_height.value(),
+            photo_max_bytes=self.photo_limit.value(),
+        )
+        result.photo_bgr = render_photo(source, item.photo_edits, tuned)
+        result.photo_export_allowed = True
+        pixmap = bgr_to_pixmap(result.photo_bgr, 240)
+        self.photo_label.setPixmap(pixmap)
+        self.photo_label.setToolTip("Ready to export")
+        self.photo_size.setText(self._photo_size_text(result))
+        self.original_size.setText(self._original_size_text(item))
+        self.status_label.setText("Passport photo updated. The size under the photo is the file that will be saved.")
+
+    def _target_changed(self) -> None:
+        if self._building:
+            return
+        previous = self._active_target
+        self._store_picture(previous)
+        self._active_target = self.picture_target.currentData()
+        self._load_picture_controls()
+
+    def _resize_mode_changed(self) -> None:
+        if not hasattr(self, "resize_mode"):
+            return
+        mode = self.resize_mode.currentData()
+        self.resize_percent.setEnabled(mode == "percent")
+        custom = mode == "pixels"
+        self.custom_width.setEnabled(custom)
+        self.custom_height.setEnabled(custom)
+        self.lock_aspect.setEnabled(custom)
+        if not self._building:
+            self._picture_changed()
+
+    def _width_edited(self, value: int) -> None:
+        if self._building or not self.lock_aspect.isChecked() or not self.custom_width.isEnabled():
+            return
+        item = self._current()
+        aspect = 35 / 45
+        if item is not None and not self._editing_photo():
+            image = item.result.processed_bgr if item.result is not None else item.page.image_bgr
+            if image is not None and image.shape[0] > 0:
+                aspect = image.shape[1] / float(image.shape[0])
+        elif self._editing_photo():
+            aspect = 35 / 45
+        self._building = True
+        self.custom_height.setValue(max(16, int(round(value / aspect))))
+        self._building = False
+
+    def _aadhaar_row_indexes(self) -> list[int]:
+        indexes = []
+        for index, item in enumerate(self.items):
+            if not item.keep:
+                continue
+            document_type = item.locked_type
+            if document_type is None and item.result is not None:
+                document_type = item.result.document_type
+            if document_type == DocumentType.AADHAAR:
+                indexes.append(index)
+        return indexes
+
+    def _mark_aadhaar_order(self) -> None:
+        if not hasattr(self, "stack_aadhaar"):
+            return
+        indexes = self._aadhaar_row_indexes()
+        for item in self.items:
+            if item.result is not None and not self.stack_aadhaar.isChecked():
+                item.result.pair_order = 0
+        if self.stack_aadhaar.isChecked() and len(indexes) == 2:
+            for order, index in enumerate(indexes, start=1):
+                result = self.items[index].result
+                if result is not None:
+                    result.pair_order = order
+        self._sync_aadhaar_buttons()
+
+    def _sync_aadhaar_buttons(self) -> None:
+        if not hasattr(self, "swap_aadhaar"):
+            return
+        self.swap_aadhaar.setEnabled(len(self._aadhaar_row_indexes()) == 2)
+
+    def _stack_toggled(self) -> None:
+        if self._building:
+            return
+        self._mark_aadhaar_order()
+        indexes = self._aadhaar_row_indexes()
+        if not self.stack_aadhaar.isChecked():
+            self.status_label.setText("Aadhaar pages will export separately.")
+            return
+        if len(indexes) != 2:
+            self.status_label.setText(
+                "Set exactly two kept rows to Aadhaar. The upper of those rows is the front and the lower is the back."
+            )
+            return
+        self.status_label.setText(
+            "Export will put the upper Aadhaar row on top and the lower row on the bottom of one page."
+        )
+
+    def _swap_aadhaar(self) -> None:
+        indexes = self._aadhaar_row_indexes()
+        if len(indexes) != 2:
+            self.status_label.setText("Swap needs exactly two kept Aadhaar rows.")
+            return
+        first, second = indexes
+        self.items[first], self.items[second] = self.items[second], self.items[first]
+        self._selected = first
+        self._refresh_table()
+        self.table.selectRow(first)
+        self._mark_aadhaar_order()
+        self.status_label.setText("Swapped the Aadhaar rows. The upper row is now the front.")
 
     def _reset_crop(self) -> None:
         item = self._current()
@@ -604,8 +974,6 @@ class MainWindow(QMainWindow):
             return
         checked = self.extract_photo.isChecked()
         item.settings.grayscale = self.grayscale.isChecked()
-        item.settings.brightness = self.brightness.value()
-        item.settings.contrast = self.contrast.value()
         item.settings.extract_photo = checked
         item.settings.suppress_photo = not checked
         self._apply_shared(item)
@@ -646,6 +1014,8 @@ class MainWindow(QMainWindow):
             auto_rotate=self.auto_rotate.isChecked(),
             remove_margins=self.remove_margins.isChecked(),
             enhance=self.enhance.isChecked(),
+            compress_target=self.compress_target.currentData() if hasattr(self, "compress_target") else "document",
+            stack_aadhaar=self.stack_aadhaar.isChecked() if hasattr(self, "stack_aadhaar") else False,
         )
 
     def _refresh_table(self) -> None:
@@ -686,6 +1056,7 @@ class MainWindow(QMainWindow):
         row = table_item.row()
         if 0 <= row < len(self.items):
             self.items[row].keep = table_item.checkState() == Qt.CheckState.Checked
+            self._sync_aadhaar_buttons()
 
     def _type_changed(self, row: int, combo: QComboBox) -> None:
         if row >= len(self.items):

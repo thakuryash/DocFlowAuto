@@ -27,6 +27,34 @@ class DocumentType(str, Enum):
 
 
 @dataclass
+class PictureEdits:
+    """Word-style picture adjustments for one image.
+
+    Crop values are pixels removed from each edge. ``resize_mode`` is
+    ``original``, ``percent``, or ``pixels``. Color amount 100 leaves the
+    color alone; 0 removes it.
+    """
+
+    brightness: int = 0
+    contrast: int = 0
+    color_amount: int = 100
+    hue: int = 0
+    saturation: int = 0
+    crop_left: int = 0
+    crop_right: int = 0
+    crop_top: int = 0
+    crop_bottom: int = 0
+    flip_horizontal: bool = False
+    flip_vertical: bool = False
+    turns: int = 0
+    resize_mode: str = "original"
+    width: int = 0
+    height: int = 0
+    percent: int = 100
+    lock_aspect: bool = True
+
+
+@dataclass
 class ProcessSettings:
     """Knobs for one processing run.
 
@@ -61,6 +89,9 @@ class ProcessSettings:
     page_grouping: str = "by_type"
     use_ocr: bool = True
     max_working_edge: int = 2200
+    picture: PictureEdits = field(default_factory=PictureEdits)
+    compress_target: str = "document"
+    stack_aadhaar: bool = False
 
 
 @dataclass
@@ -140,6 +171,8 @@ class PageResult:
     photo_source_bgr: np.ndarray | None = None
     photo_rect: tuple[int, int, int, int] | None = None
     photo_export_allowed: bool = False
+    photo_edits: PictureEdits = field(default_factory=PictureEdits)
+    pair_order: int = 0
     document_type: DocumentType = DocumentType.UNKNOWN
     type_confidence: float = 0.0
     type_source: str = "none"

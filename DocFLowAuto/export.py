@@ -13,6 +13,7 @@ from DocFLowAuto.errors import ExportError
 from DocFLowAuto.files import safe_stem, sha256_file
 from DocFLowAuto.models import DocumentType, ExportRecord, PageResult, ProcessSettings, ValidationStatus
 from DocFLowAuto.photo import conform_photo, extract_passport_photo
+from DocFLowAuto.picture import limit_long_edge, render_photo, stack_front_back
 
 
 def unique_path(directory: Path, filename: str) -> Path:
@@ -64,6 +65,7 @@ def export_batch(
     errors: dict[str, list[str]] = defaultdict(list)
     reviews: dict[str, list[str]] = defaultdict(list)
 
+    _assign_aadhaar_order(items, settings)
     _export_signed(items, pdf_dir, settings, profiles, sources, outputs, errors)
     _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, errors, reviews)
     _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, reviews)
@@ -110,15 +112,21 @@ def _export_signed(items, pdf_dir, settings, profiles, sources, outputs, errors)
 
 def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, errors, reviews) -> None:
     for group in _groups(items, settings):
-        images = [item.processed_bgr for item in group if item.processed_bgr is not None]
-        if len(images) != len(group):
+        images = _images_for_group(group, settings)
+        if not images:
             for item in group:
                 errors[item.item_id].append("A page had no processed image, so its PDF was not written.")
             continue
-        built = build_pdf(images, settings.pdf_max_bytes, settings.min_jpeg_quality, settings.document_min_short_side)
+        if len(images) == 1 and len(group) == 2:
+            for item in group:
+                reviews[item.item_id].append(
+                    "Aadhaar front is on the top and the back is on the bottom of one page."
+                )
+        _jpeg_limit, pdf_limit = _document_byte_limits(settings)
+        built = build_pdf(images, pdf_limit, settings.min_jpeg_quality, settings.document_min_short_side)
         if built is None:
             message = (
-                f"PDF could not be kept under {settings.pdf_max_bytes} bytes "
+                f"PDF could not be kept under {pdf_limit} bytes "
                 "without dropping below the minimum quality."
             )
             for item in group:
@@ -126,7 +134,7 @@ def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, err
             continue
         destination = unique_path(pdf_dir, _pdf_name(group[0], profiles))
         try:
-            written = write_export_bytes(destination, built.data, sources, settings.pdf_max_bytes)
+            written = write_export_bytes(destination, built.data, sources, pdf_limit)
         except ExportError as exc:
             for item in group:
                 errors[item.item_id].append(str(exc))
@@ -141,32 +149,43 @@ def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, err
 def _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, reviews) -> None:
     if not settings.export_jpg:
         return
+    jpeg_limit, _pdf_limit = _document_byte_limits(settings)
     for group in _groups(items, settings):
-        for index, item in enumerate(group, start=1):
-            if item.processed_bgr is None:
-                continue
+        images = _images_for_group(group, settings)
+        stacked = len(images) == 1 and len(group) > 1
+        owners = [group[0]] if stacked else [item for item in group if item.processed_bgr is not None]
+        pages = images
+        for index, (item, image) in enumerate(zip(owners, pages), start=1):
             fitted = fit_jpeg(
-                item.processed_bgr,
-                settings.jpeg_max_bytes,
+                image,
+                jpeg_limit,
                 settings.min_jpeg_quality,
                 settings.document_min_short_side,
             )
             if fitted is None:
-                errors[item.item_id].append(
-                    f"JPEG could not be kept under {settings.jpeg_max_bytes} bytes "
-                    "without dropping below the minimum quality."
-                )
+                targets = group if stacked else [item]
+                for target in targets:
+                    errors[target.item_id].append(
+                        f"JPEG could not be kept under {jpeg_limit} bytes "
+                        "without dropping below the minimum quality."
+                    )
                 continue
-            filename = _jpg_name(item, profiles, index, len(group))
+            filename = _jpg_name(item, profiles, index, 1 if stacked else len(group))
             destination = unique_path(jpg_dir, filename)
             try:
-                written = write_export_bytes(destination, fitted.data, sources, settings.jpeg_max_bytes)
+                written = write_export_bytes(destination, fitted.data, sources, jpeg_limit)
             except ExportError as exc:
-                errors[item.item_id].append(str(exc))
+                targets = group if stacked else [item]
+                for target in targets:
+                    errors[target.item_id].append(str(exc))
                 continue
-            outputs[item.item_id].append({"path": f"JPGs/{destination.name}", "bytes": written, "kind": "jpg"})
-            if fitted.quality <= settings.min_jpeg_quality:
-                reviews[item.item_id].append("JPEG is at the minimum quality. Check that the text is still readable.")
+            targets = group if stacked else [item]
+            for target in targets:
+                outputs[target.item_id].append({"path": f"JPGs/{destination.name}", "bytes": written, "kind": "jpg"})
+                if fitted.quality <= settings.min_jpeg_quality:
+                    reviews[target.item_id].append(
+                        "JPEG is at the minimum quality. Check that the text is still readable."
+                    )
 
 
 def _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews) -> None:
@@ -240,7 +259,7 @@ def _photo_for_settings(item: PageResult, settings: ProcessSettings) -> np.ndarr
     source = item.photo_source_bgr if item.photo_source_bgr is not None else item.photo_bgr
     if source is None:
         return None
-    photo, _notes, _review = conform_photo(source, settings)
+    photo = render_photo(source, item.photo_edits, settings)
     item.photo_bgr = photo
     return photo
 
@@ -283,6 +302,48 @@ def _fill_passport_photo(item: PageResult, settings: ProcessSettings, reviews) -
         reviews[item.item_id].append(
             "Passport photo used the photograph box on the declaration. Open Photo/Passport_Photo.jpg and check it."
         )
+
+
+def _assign_aadhaar_order(items: list[PageResult], settings: ProcessSettings) -> None:
+    """The first Aadhaar row is the front. The second row is the back."""
+
+    if not settings.stack_aadhaar:
+        return
+    chosen = [
+        item
+        for item in items
+        if item.document_type == DocumentType.AADHAAR
+        and not item.exclude_from_export
+        and not item.signed_pdf
+        and item.processed_bgr is not None
+    ]
+    if len(chosen) != 2 or any(item.pair_order for item in chosen):
+        return
+    chosen[0].pair_order = 1
+    chosen[1].pair_order = 2
+
+
+def _document_byte_limits(settings: ProcessSettings) -> tuple[int, int]:
+    """Document keeps the portal limits. Web is the smaller on-screen size."""
+
+    if settings.compress_target == "web":
+        return min(settings.jpeg_max_bytes, 100_000), min(settings.pdf_max_bytes, 500_000)
+    return settings.jpeg_max_bytes, settings.pdf_max_bytes
+
+
+def _images_for_group(group: list[PageResult], settings: ProcessSettings) -> list[np.ndarray]:
+    images = [item.processed_bgr for item in group if item.processed_bgr is not None]
+    if (
+        settings.stack_aadhaar
+        and len(group) == 2
+        and len(images) == 2
+        and all(item.document_type == DocumentType.AADHAAR for item in group)
+    ):
+        ordered = sorted(group, key=lambda item: (item.pair_order or 99, item.source_path.name.lower()))
+        images = [stack_front_back(ordered[0].processed_bgr, ordered[1].processed_bgr)]
+    if settings.compress_target == "web":
+        images = [limit_long_edge(image, 1600) for image in images]
+    return images
 
 
 def _groups(items: list[PageResult], settings: ProcessSettings) -> list[list[PageResult]]:

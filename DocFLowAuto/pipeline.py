@@ -31,6 +31,7 @@ from DocFLowAuto.orient import (
     straighten_small_skew,
 )
 from DocFLowAuto.photo import conform_photo, extract_passport_photo
+from DocFLowAuto.picture import apply_picture
 from DocFLowAuto.quality import assess
 from DocFLowAuto.classify import classify_document
 
@@ -96,6 +97,7 @@ def prepare_image(image_bgr: np.ndarray, settings: ProcessSettings) -> PreparedI
     if settings.enhance:
         image = enhance(image)
     image = apply_brightness_contrast(image, settings.brightness, settings.contrast)
+    image = apply_picture(image, settings.picture)
     return PreparedImage(
         image=image,
         corners=corners,

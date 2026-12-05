@@ -39,5 +39,8 @@ def test_window_opens_offscreen() -> None:
     window.show()
     assert window.windowTitle().startswith("DocFlow Auto")
     assert window.table.columnCount() == 6
+    assert window.crop_left.minimum() == 0
+    assert window.stack_aadhaar.text().startswith("Aadhaar")
+    assert window.compress_target.findData("web") >= 0
     window.close()
     app.processEvents()
