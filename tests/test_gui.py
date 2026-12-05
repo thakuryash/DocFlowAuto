@@ -84,6 +84,41 @@ def test_preview_all_lists_every_page() -> None:
     app.processEvents()
 
 
+def test_aadhaar_one_page_previews_before_export() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    from DocFLowAuto.gui.main_window import BatchItem
+    from DocFLowAuto.models import DocumentType, LoadedPage, PageResult, ProcessSettings, ValidationStatus
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    front = np.full((40, 20, 3), (0, 0, 255), np.uint8)
+    back = np.full((40, 20, 3), (255, 0, 0), np.uint8)
+
+    def item(name: str, image: np.ndarray) -> BatchItem:
+        page = LoadedPage(Path(name), 0, image, "e" * 64, None)
+        result = PageResult(
+            source_path=page.source_path,
+            processed_bgr=image,
+            document_type=DocumentType.UNKNOWN,
+            status=ValidationStatus.OK,
+            needs_type_review=False,
+        )
+        return BatchItem(page=page, settings=ProcessSettings(), result=result)
+
+    window.items = [item("front.jpg", front), item("back.jpg", back)]
+    window._preview_aadhaar_page()
+    assert window.one_page_on is True
+    assert window.aadhaar_page is not None
+    assert window.aadhaar_page.shape[0] > front.shape[0]
+    assert window.tabs.tabText(window.tabs.currentIndex()) == "Preview all"
+    assert window.preview_grid.count() == 3
+    window.close()
+    app.processEvents()
+
+
 def test_window_opens_offscreen() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
@@ -91,7 +126,7 @@ def test_window_opens_offscreen() -> None:
     assert window.windowTitle().startswith("DocFlow Auto")
     assert window.table.columnCount() == 6
     assert window.crop_left.minimum() == 0
-    assert window.stack_aadhaar.text().startswith("Aadhaar")
+    assert window.preview_aadhaar.text().startswith("Preview")
     assert window.compress_target.findData("web") >= 0
     assert window.tabs.count() == 2
     assert window.tabs.tabText(1) == "Preview all"

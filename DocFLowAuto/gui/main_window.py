@@ -51,7 +51,7 @@ from DocFLowAuto.models import (
     ProcessSettings,
     ValidationStatus,
 )
-from DocFLowAuto.picture import render_photo
+from DocFLowAuto.picture import render_photo, stack_front_back
 from DocFLowAuto.ocr import ocr_status
 
 
@@ -106,6 +106,8 @@ class MainWindow(QMainWindow):
         self._worker: LoadWorker | ProcessWorker | ExportWorker | None = None
         self._selected = -1
         self._building = False
+        self.one_page_on = False
+        self.aadhaar_page = None
         self._build(defaults)
         self._apply_style()
 
@@ -427,17 +429,15 @@ class MainWindow(QMainWindow):
         apply_row.addWidget(apply_picture)
         apply_row.addStretch(1)
         outer.addLayout(apply_row)
-        self.stack_aadhaar = QCheckBox("Aadhaar one page, front on top")
-        self.stack_aadhaar.stateChanged.connect(self._stack_toggled)
-        outer.addWidget(self.stack_aadhaar)
-        swap_row = QHBoxLayout()
+        self.preview_aadhaar = QPushButton("Preview Aadhaar one page")
+        self.preview_aadhaar.clicked.connect(self._preview_aadhaar_page)
+        self.separate_aadhaar = QPushButton("Use separate pages")
+        self.separate_aadhaar.clicked.connect(self._separate_aadhaar_pages)
         self.swap_aadhaar = QPushButton("Swap front and back")
         self.swap_aadhaar.clicked.connect(self._swap_aadhaar)
-        self.swap_aadhaar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.swap_aadhaar.setEnabled(False)
-        swap_row.addWidget(self.swap_aadhaar)
-        swap_row.addStretch(1)
-        outer.addLayout(swap_row)
+        for button in (self.preview_aadhaar, self.swap_aadhaar, self.separate_aadhaar):
+            outer.addWidget(button)
         self._resize_mode_changed()
         self._building = False
         return box
@@ -533,6 +533,8 @@ class MainWindow(QMainWindow):
         self.photo_label.setText("No passport photograph on this page")
         self.photo_size.setText("")
         self.progress.setValue(0)
+        self.one_page_on = False
+        self.aadhaar_page = None
         self._fill_preview_all()
 
     def _tab_changed(self, _index: int) -> None:
@@ -547,15 +549,35 @@ class MainWindow(QMainWindow):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        if not self.items:
+        if not self.items and self.aadhaar_page is None:
             empty = QLabel("Open a folder and process it. Every page will show here before you export.")
             empty.setWordWrap(True)
             self.preview_grid.addWidget(empty, 0, 0)
             return
         columns = 3
+        slot = 0
+        if self.aadhaar_page is not None:
+            self.preview_grid.addWidget(self._aadhaar_preview_card(), 0, 0)
+            slot = 1
         for index, item in enumerate(self.items):
-            self.preview_grid.addWidget(self._preview_card(index, item), index // columns, index % columns)
+            place = slot + index
+            self.preview_grid.addWidget(self._preview_card(index, item), place // columns, place % columns)
         self.preview_grid.setColumnStretch(columns, 1)
+
+    def _aadhaar_preview_card(self) -> QWidget:
+        card = QFrame()
+        card.setObjectName("previewCard")
+        card.setMinimumWidth(220)
+        card.setMaximumWidth(340)
+        layout = QVBoxLayout(card)
+        picture = QLabel()
+        picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        picture.setMinimumHeight(220)
+        picture.setPixmap(bgr_to_pixmap(self.aadhaar_page, 480))
+        layout.addWidget(picture)
+        layout.addWidget(QLabel("Aadhaar one page"))
+        layout.addWidget(QLabel("Front on top, back on the bottom. Not exported yet."))
+        return card
 
     def _preview_card(self, index: int, item: BatchItem) -> QWidget:
         card = QFrame()
@@ -784,8 +806,12 @@ class MainWindow(QMainWindow):
     def _show_combined_aadhaar(self) -> str:
         """Show the saved front-and-back page. The two source rows stay separate."""
 
-        if self.folder is None or not hasattr(self, "stack_aadhaar") or not self.stack_aadhaar.isChecked():
+        if not self.one_page_on:
             return ""
+        if self.aadhaar_page is not None:
+            self._display_aadhaar_page()
+        if self.folder is None:
+            return "Aadhaar one page is ready in Preview all."
         jpg = self.folder / "Processed" / "JPGs" / "Aadhaar_front_and_back.jpg"
         pdf = self.folder / "Processed" / "PDFs" / "Aadhaar_front_and_back.pdf"
         if jpg.is_file():
@@ -1085,21 +1111,70 @@ class MainWindow(QMainWindow):
             if item.keep and self._document_type_of(item) == DocumentType.AADHAAR
         ]
 
-    def _aadhaar_pair_indexes(self) -> list[int]:
-        """Two Aadhaar rows, or the only two kept rows when the one-page box is on."""
+    def _page_image(self, index: int):
+        result = self.items[index].result
+        if result is None or result.processed_bgr is None:
+            return None
+        return result.processed_bgr
 
-        typed = self._aadhaar_row_indexes()
+    def _aadhaar_pair_indexes(self) -> list[int]:
+        """Two processed Aadhaar rows, or the only two kept processed rows."""
+
+        typed = [index for index in self._aadhaar_row_indexes() if self._page_image(index) is not None]
         if len(typed) == 2:
             return typed
-        kept = [index for index, item in enumerate(self.items) if item.keep]
-        if hasattr(self, "stack_aadhaar") and self.stack_aadhaar.isChecked() and len(kept) == 2:
+        kept = [
+            index
+            for index, item in enumerate(self.items)
+            if item.keep and self._page_image(index) is not None
+        ]
+        if len(kept) == 2:
             return kept
         return []
 
-    def _mark_aadhaar_order(self) -> None:
-        if not hasattr(self, "stack_aadhaar"):
+    def _preview_aadhaar_page(self) -> None:
+        indexes = self._aadhaar_pair_indexes()
+        if len(indexes) != 2:
+            self.status_label.setText(
+                "Process the pages first, then keep exactly two images. "
+                "The upper row is the front and the lower row is the back."
+            )
             return
-        if not self.stack_aadhaar.isChecked():
+        front = self._page_image(indexes[0])
+        back = self._page_image(indexes[1])
+        self.one_page_on = True
+        self.aadhaar_page = stack_front_back(front, back)
+        self._mark_aadhaar_order()
+        self._display_aadhaar_page()
+        preview_index = next(
+            (index for index in range(self.tabs.count()) if self.tabs.tabText(index) == "Preview all"),
+            1,
+        )
+        self.tabs.setCurrentIndex(preview_index)
+        self._fill_preview_all()
+        self.status_label.setText(
+            "Aadhaar one page is in Preview all. Front is on top. Export writes this page. "
+            "Click the button again after you edit either side."
+        )
+
+    def _display_aadhaar_page(self) -> None:
+        if self.aadhaar_page is None:
+            return
+        height, width = self.aadhaar_page.shape[:2]
+        self.photo_canvas.set_image(bgr_to_pixmap(self.aadhaar_page), (width, height))
+        self.photo_canvas.set_rect(None)
+
+    def _separate_aadhaar_pages(self) -> None:
+        self.one_page_on = False
+        self.aadhaar_page = None
+        for item in self.items:
+            if item.result is not None:
+                item.result.pair_order = 0
+        self._fill_preview_all()
+        self.status_label.setText("Aadhaar pages will export as separate files.")
+
+    def _mark_aadhaar_order(self) -> None:
+        if not self.one_page_on:
             for item in self.items:
                 if item.result is not None:
                     item.result.pair_order = 0
@@ -1127,25 +1202,6 @@ class MainWindow(QMainWindow):
             return
         self.swap_aadhaar.setEnabled(len(self._aadhaar_pair_indexes()) == 2)
 
-    def _stack_toggled(self) -> None:
-        if self._building:
-            return
-        self._mark_aadhaar_order()
-        indexes = self._aadhaar_pair_indexes()
-        if not self.stack_aadhaar.isChecked():
-            self.status_label.setText("Aadhaar pages will export separately.")
-            return
-        if len(indexes) != 2:
-            self.status_label.setText(
-                "Keep exactly two images, or set two rows to Aadhaar Card. "
-                "The upper row is the front and the lower row is the back."
-            )
-            return
-        self.status_label.setText(
-            "Export will put the upper row on top and the lower row on the bottom of "
-            "Processed\\JPGs\\Aadhaar_front_and_back.jpg."
-        )
-
     def _swap_aadhaar(self) -> None:
         indexes = self._aadhaar_pair_indexes()
         if len(indexes) != 2:
@@ -1157,6 +1213,9 @@ class MainWindow(QMainWindow):
         self._refresh_table()
         self.table.selectRow(first)
         self._mark_aadhaar_order()
+        if self.one_page_on:
+            self._preview_aadhaar_page()
+            return
         self.status_label.setText("Swapped the Aadhaar rows. The upper row is now the front.")
 
     def _reset_crop(self) -> None:
@@ -1217,7 +1276,7 @@ class MainWindow(QMainWindow):
             remove_margins=self.remove_margins.isChecked(),
             enhance=self.enhance.isChecked(),
             compress_target=self.compress_target.currentData() if hasattr(self, "compress_target") else "document",
-            stack_aadhaar=self.stack_aadhaar.isChecked() if hasattr(self, "stack_aadhaar") else False,
+            stack_aadhaar=self.one_page_on,
         )
 
     def _refresh_table(self) -> None:
