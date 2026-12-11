@@ -7,6 +7,20 @@ import numpy as np
 from PySide6.QtGui import QImage, QPixmap
 
 
+def bgra_to_qimage(image_bgra: np.ndarray) -> QImage:
+    """Copy BGRA pixels into a QImage. Format_ARGB32 is B, G, R, A in memory."""
+
+    array = np.ascontiguousarray(image_bgra)
+    image = QImage(
+        array.data,
+        array.shape[1],
+        array.shape[0],
+        array.strides[0],
+        QImage.Format.Format_ARGB32,
+    )
+    return image.copy()
+
+
 def bgr_to_pixmap(image_bgr: np.ndarray, max_edge: int = 1400) -> QPixmap:
     if image_bgr is None or image_bgr.size == 0:
         return QPixmap()

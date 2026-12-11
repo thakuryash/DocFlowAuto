@@ -42,6 +42,8 @@ from DocFLowAuto.config import Profile, display_name, load_app_config
 from DocFLowAuto.files import iter_input_files
 from DocFLowAuto.gui.canvas import EditCanvas
 from DocFLowAuto.gui.images import bgr_to_pixmap
+from DocFLowAuto.gui.photo_tab import PhotoTab
+from DocFLowAuto.gui.wordart_tab import WordArtTab
 from DocFLowAuto.gui.workers import ExportWorker, LoadWorker, ProcessWorker
 from DocFLowAuto.models import (
     DocumentType,
@@ -119,6 +121,10 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._edit_page(defaults), "Edit")
         self.tabs.addTab(self._preview_all_page(), "Preview all")
+        self.photo_tab = PhotoTab()
+        self.wordart_tab = WordArtTab()
+        self.tabs.addTab(self.photo_tab, "Photo edit")
+        self.tabs.addTab(self.wordart_tab, "WordArt")
         self.tabs.currentChanged.connect(self._tab_changed)
         layout.addWidget(self.tabs, stretch=1)
         self.progress = QProgressBar()

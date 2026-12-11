@@ -128,8 +128,13 @@ def test_window_opens_offscreen() -> None:
     assert window.crop_left.minimum() == 0
     assert window.preview_aadhaar.text().startswith("Preview")
     assert window.compress_target.findData("web") >= 0
-    assert window.tabs.count() == 2
+    assert window.tabs.count() == 4
     assert window.tabs.tabText(1) == "Preview all"
+    assert window.tabs.tabText(2) == "Photo edit"
+    assert window.tabs.tabText(3) == "WordArt"
+    assert window.photo_tab.photo_zoom_label.text() == "Photo Zoom"
+    assert window.photo_tab.canvas_zoom_label.text() == "Canvas Zoom"
+    assert window.wordart_tab.canvas_zoom_label.text() == "Canvas Zoom"
     assert window.photo_canvas.minimumHeight() >= 400
     window.close()
     app.processEvents()

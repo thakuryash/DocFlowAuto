@@ -29,6 +29,18 @@ Processed/
 
 The report lists the file name you chose, the page number, the document type, the measured output size, and warnings. It does not list identity numbers or the text read from the page.
 
+**Photo edit** is a separate tab for one JPEG, PNG, or PDF page. It does not replace the batch. Open a file there, pick a PDF page from the thumbnails, and edit that page as an image. The original file is never written.
+
+- **Crop** moves the eight handles to change the window. Drag the photo to slide it under the frame.
+- **Resize** uses the same handles to scale the photo. **Free**, **Square**, and **Passport** set the shape. The passport ratio boxes are the crop preset (35:45 unless you change them).
+- **Photo Zoom** scales the picture inside the frame and changes the exported crop. **Canvas Zoom** only magnifies the workspace. Fit to View, 100%, the slider, and +/− are canvas zoom. The wheel is canvas zoom. Alt+wheel is photo zoom.
+- Double-click the photo with the left button to open **Size & Position**. Those numbers are document pixels, so canvas zoom does not change them.
+- Rotate, straighten, flip, brightness, contrast, and colour stay undoable. **Apply Crop** keeps the window. **Cancel Crop** returns to the window from when Crop was selected. **Reset** restores the photo you opened. PNG transparency stays until a JPEG or PDF export flattens it onto the background colour you pick.
+
+**WordArt** is its own tab. Type the word, set the font, size, bold, italic, colour, outline, shadow, alignment, and rotation, then drag the word or its eight handles. The wheel zooms the canvas only. Export PNG, JPG, or PDF. A transparent page stays transparent in PNG.
+
+Export from either tab asks for width, height, and a maximum file size before it writes. The presets start at PDF 1 MB, JPG 200 KB, and passport JPG 10 KB at 350×450, and the cells are editable. Measure shows the real dimensions and file size. If the file cannot fit at those pixels and an acceptable quality, the dialog says so and does not save. Canvas zoom is not part of the file. A JPEG of a transparent picture uses the background colour.
+
 Size limits, measured on the written file:
 
 | Output | Limit |
@@ -136,7 +148,9 @@ JPEG and PDF quality is a binary search on the encoded bytes. The image is scale
 ## Limits
 
 - The app does not submit anything to a portal.
-- Working images are limited to a long edge of 2200 pixels. That keeps a phone photo responsive; it also means a very small original cannot be made sharper.
+- Batch working images are limited to a long edge of 2200 pixels. That keeps a phone photo responsive; it also means a very small original cannot be made sharper.
+- Photo edit keeps a working long edge up to 6000 pixels, and a PDF page up to 3000. Larger files are scaled for editing. The original file is not rewritten, and canvas zoom never changes the exported pixels.
+- Photo and WordArt JPEG and PDF export keep the width and height you typed. They lower quality to meet the byte limit, and they refuse the save when even the minimum quality is still too big. The batch exporter can still scale a portal file down; that path is unchanged.
 - Shadow correction is mild on purpose. It will not recover a blurred page, a missing corner, or a covered line.
 - The paper detector expects one page that is brighter than the desk. A second sheet touching the page can leave a sliver. Drag the corners in that case.
 - Upside-down pages are rotated only when orientation detection is confident. Use the rotate buttons otherwise.
