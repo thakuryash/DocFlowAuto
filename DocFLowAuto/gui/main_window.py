@@ -39,12 +39,22 @@ from PySide6.QtWidgets import (
 from DocFLowAuto import __version__
 from DocFLowAuto.compress import fit_jpeg
 from DocFLowAuto.config import Profile, display_name, load_app_config
-from DocFLowAuto.files import iter_input_files
+from DocFLowAuto.files import (
+    BATCH_SIZE,
+    PAGE_LIMIT,
+    CatalogEntry,
+    ScanResult,
+    batch_bounds,
+    batch_count,
+    batch_status,
+    describe_skips,
+    insert_continuation,
+)
 from DocFLowAuto.gui.canvas import EditCanvas
 from DocFLowAuto.gui.images import bgr_to_pixmap
 from DocFLowAuto.gui.photo_tab import PhotoTab
 from DocFLowAuto.gui.wordart_tab import WordArtTab
-from DocFLowAuto.gui.workers import ExportWorker, LoadWorker, ProcessWorker
+from DocFLowAuto.gui.workers import ExportWorker, LoadWorker, ProcessWorker, ScanWorker
 from DocFLowAuto.models import (
     DocumentType,
     LoadedPage,
@@ -104,9 +114,15 @@ class MainWindow(QMainWindow):
         defaults, self.profiles = load_app_config()
         self.items: list[BatchItem] = []
         self.folder: Path | None = None
+        self._entries: list[CatalogEntry] = []
+        self._batch_index = 0
+        self._skipped_result = ScanResult([], [], 0)
+        self._continuation_placed = 0
+        self._pending_scan: tuple[bool, ScanResult] | None = None
         self._run_id = 0
-        self._worker: LoadWorker | ProcessWorker | ExportWorker | None = None
+        self._worker: LoadWorker | ProcessWorker | ExportWorker | ScanWorker | None = None
         self._selected = -1
+        self._removed: set[tuple[str, int]] = set()
         self._building = False
         self.one_page_on = False
         self.aadhaar_page = None
@@ -142,7 +158,7 @@ class MainWindow(QMainWindow):
         new_button.clicked.connect(self._new_batch)
         add_button = QPushButton("Add files")
         add_button.clicked.connect(self._choose_files)
-        self.process_button = QPushButton("Process all")
+        self.process_button = QPushButton("Process batch")
         self.process_button.clicked.connect(lambda: self._process(only_selected=False))
         self.export_button = QPushButton("Export")
         self.export_button.clicked.connect(self._export)
@@ -164,6 +180,22 @@ class MainWindow(QMainWindow):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.itemChanged.connect(self._keep_changed)
         layout.addWidget(self.table)
+        self.batch_label = QLabel(
+            "Open a folder. Files open in batches of 20 so a large folder does not load all at once."
+        )
+        self.batch_label.setWordWrap(True)
+        layout.addWidget(self.batch_label)
+        navigation = QHBoxLayout()
+        self.prev_batch = QPushButton("Previous batch")
+        self.next_batch = QPushButton("Next batch")
+        self.skipped_button = QPushButton("Skipped files")
+        self.prev_batch.clicked.connect(lambda: self._shift_batch(-1))
+        self.next_batch.clicked.connect(lambda: self._shift_batch(1))
+        self.skipped_button.clicked.connect(self._show_skipped)
+        for button in (self.prev_batch, self.next_batch, self.skipped_button):
+            navigation.addWidget(button)
+        layout.addLayout(navigation)
+        self._update_batch_controls()
         select_all = QPushButton("Select all")
         select_all.clicked.connect(lambda: self._set_keep_all(True))
         remove_all = QPushButton("Remove all")
@@ -508,16 +540,12 @@ class MainWindow(QMainWindow):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:
-        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        self._add_paths(paths)
-
     def _choose_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Folder of scans")
         if chosen:
             self._clear_batch()
             self.folder = Path(chosen)
-            self._add_paths([self.folder])
+            self._start_scan([self.folder], replace=True)
 
     def _new_batch(self) -> None:
         self._clear_batch()
@@ -529,10 +557,21 @@ class MainWindow(QMainWindow):
         """Drop the on-screen list. Originals and the Processed folder stay on disk."""
 
         self._run_id += 1
-        self.items.clear()
+        self._pending_scan = None
+        if self._worker is not None:
+            self._worker.requestInterruption()
+            self._worker.wait(1500)
+            self._worker = None
+        self._release_items()
+        self._entries.clear()
+        self._batch_index = 0
+        self._skipped_result = ScanResult([], [], 0)
+        self._continuation_placed = 0
+        self._removed.clear()
         self._selected = -1
         self.folder = None
         self._refresh_table()
+        self._update_batch_controls()
         self.corner_canvas.set_image(QPixmap(), (1, 1))
         self.corner_canvas.set_corners(None)
         self.photo_canvas.set_image(QPixmap(), (1, 1))
@@ -540,6 +579,7 @@ class MainWindow(QMainWindow):
         self.photo_label.setPixmap(QPixmap())
         self.photo_label.setText("No passport photograph on this page")
         self.photo_size.setText("")
+        self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.one_page_on = False
         self.aadhaar_page = None
@@ -558,7 +598,7 @@ class MainWindow(QMainWindow):
             if widget is not None:
                 widget.deleteLater()
         if not self.items and self.aadhaar_page is None:
-            empty = QLabel("Open a folder and process it. Every page will show here before you export.")
+            empty = QLabel("Open a folder. This tab shows the batch on screen, not the whole folder.")
             empty.setWordWrap(True)
             self.preview_grid.addWidget(empty, 0, 0)
             return
@@ -634,24 +674,234 @@ class MainWindow(QMainWindow):
             "Documents (*.jpg *.jpeg *.png *.webp *.pdf)",
         )
         if chosen:
-            self._add_paths([Path(path) for path in chosen])
+            self._start_scan([Path(path) for path in chosen], replace=False)
 
-    def _add_paths(self, paths: list[Path]) -> None:
-        files = iter_input_files(paths)
-        if not files:
-            self.status_label.setText("No JPG, PNG, WEBP, or PDF files were found.")
+    def dropEvent(self, event) -> None:
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        self._start_scan(paths, replace=False)
+
+    def _start_scan(self, paths: list[Path], replace: bool) -> None:
+        """Count files in the background. Pixels are opened only for the batch on screen."""
+
+        if not paths:
             return
-        if self.folder is None:
-            self.folder = files[0].parent
         self._run_id += 1
-        worker = LoadWorker(files, self._global_settings().max_working_edge, self._run_id)
-        worker.loaded.connect(self._page_loaded)
+        self._pending_scan = None
+        self.progress.setRange(0, 0)
+        self.status_label.setText("Looking through the files…")
+        worker = ScanWorker(paths, self._run_id)
+        worker.progress.connect(self._scan_progress)
+        worker.finished_scan.connect(self._scan_ready)
         worker.failed.connect(self._worker_failed)
-        worker.finished_ok.connect(lambda: self.status_label.setText(f"{len(self.items)} page(s) in the batch."))
+        self._scan_replace = replace
         self._start_worker(worker)
+
+    def _scan_progress(self, run_id: int, looked: int, accepted: int, skipped: int) -> None:
+        if run_id != self._run_id:
+            return
+        self.status_label.setText(
+            f"Looking through the files… {looked} checked, {accepted} can be opened, {skipped} skipped."
+        )
+
+    def _scan_ready(self, run_id: int, result: ScanResult) -> None:
+        if run_id != self._run_id:
+            return
+        self._pending_scan = (self._scan_replace, result)
+
+    def _apply_scan(self, replace: bool, result: ScanResult) -> None:
+        self.progress.setRange(0, 1)
+        self.progress.setValue(1)
+        if replace:
+            self._entries = [CatalogEntry(path) for path in result.accepted]
+            self._skipped_result = result
+            self._batch_index = 0
+            self._continuation_placed = 0
+            if not self._entries:
+                self._release_items()
+                self._refresh_table()
+                self._update_batch_controls()
+                self.status_label.setText(self._intake_message("No JPG, PNG, WEBP, or PDF files were found."))
+                return
+            self._load_current_batch()
+            return
+        before = len(self._entries)
+        self._entries.extend(CatalogEntry(path) for path in result.accepted)
+        self._skipped_result = ScanResult(
+            [],
+            list(self._skipped_result.skipped) + list(result.skipped),
+            self._skipped_result.processed_skipped + result.processed_skipped,
+        )
+        if self.folder is None and result.accepted:
+            self.folder = result.accepted[0].parent
+        if not result.accepted:
+            self._update_batch_controls()
+            self.status_label.setText(self._intake_message("No new JPG, PNG, WEBP, or PDF files were found."))
+            return
+        start, end = batch_bounds(len(self._entries), self._batch_index)
+        newcomers = [entry for index, entry in enumerate(self._entries) if start <= index < end and index >= before]
+        if not self.items:
+            self._batch_index = 0
+            self._load_current_batch()
+            return
+        if newcomers:
+            self._load_entries(newcomers)
+            return
+        first = before // BATCH_SIZE + 1
+        self._update_batch_controls()
+        self.status_label.setText(
+            self._intake_message(
+                f"Added {len(result.accepted)} file(s). They start in batch {first}. "
+                "Use Next batch when this batch is done."
+            )
+        )
+
+    def _load_current_batch(self) -> None:
+        self._release_items()
+        self._selected = -1
+        self._refresh_table()
+        self._fill_preview_all()
+        self._continuation_placed = 0
+        start, end = batch_bounds(len(self._entries), self._batch_index)
+        self._load_entries(self._entries[start:end])
+
+    def _load_entries(self, entries: list[CatalogEntry]) -> None:
+        self._update_batch_controls()
+        if not entries:
+            self.status_label.setText(self._intake_message("This batch is empty."))
+            return
+        self._run_id += 1
+        self.progress.setMaximum(len(entries))
+        self.progress.setValue(0)
+        jobs = [(entry.path, entry.page_start) for entry in entries]
+        worker = LoadWorker(jobs, self._global_settings().max_working_edge, self._run_id, page_limit=PAGE_LIMIT)
+        worker.loaded.connect(self._page_loaded)
+        worker.file_done.connect(self._file_opened)
+        worker.continued.connect(self._page_continued)
+        worker.failed.connect(self._worker_failed)
+        worker.finished_ok.connect(self._load_finished)
+        self._start_worker(worker)
+
+    def _file_opened(self, run_id: int, done: int, total: int) -> None:
+        if run_id != self._run_id:
+            return
+        self.progress.setMaximum(max(1, total))
+        self.progress.setValue(done)
+        count = max(1, batch_count(len(self._entries)))
+        self.status_label.setText(
+            f"Opening batch {self._batch_index + 1} of {count} · file {done} of {total}."
+            + self._skip_suffix()
+        )
+
+    def _page_continued(self, run_id: int, path_str: str, next_page: int) -> None:
+        if run_id != self._run_id:
+            return
+        self._entries, self._continuation_placed = insert_continuation(
+            self._entries,
+            self._batch_index,
+            Path(path_str),
+            next_page,
+            self._continuation_placed,
+        )
+        self._update_batch_controls()
+
+    def _load_finished(self, run_id: int) -> None:
+        if run_id != self._run_id:
+            return
+        self._refresh_table()
+        if self.tabs.tabText(self.tabs.currentIndex()) == "Preview all":
+            self._fill_preview_all()
+        self._update_batch_controls()
+        extra = " A long PDF continues in the next batch." if self._continuation_placed else ""
+        self.status_label.setText(self._intake_message(batch_status(len(self._entries), self._batch_index) + extra))
+
+    def _shift_batch(self, delta: int) -> None:
+        if self._worker is not None:
+            return
+        new_index = self._batch_index + delta
+        if new_index < 0 or new_index >= batch_count(len(self._entries)):
+            return
+        if self._batch_has_unexported_work() and not self._confirm_leave_batch():
+            return
+        self._batch_index = new_index
+        self._load_current_batch()
+
+    def _batch_has_unexported_work(self) -> bool:
+        return any(
+            item.result is not None
+            and item.keep
+            and not item.result.exported
+            and item.result.status in {ValidationStatus.OK, ValidationStatus.REVIEW}
+            for item in self.items
+        )
+
+    def _confirm_leave_batch(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Leave this batch",
+            "This batch is still on screen. Leaving it drops these pages from the list. "
+            "Export first if you need the files. The original scans stay on disk.",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _show_skipped(self) -> None:
+        QMessageBox.information(self, "Skipped files", describe_skips(self._skipped_result))
+
+    def _intake_message(self, text: str) -> str:
+        return text + self._skip_suffix()
+
+    def _skip_suffix(self) -> str:
+        skipped = len(self._skipped_result.skipped)
+        processed = self._skipped_result.processed_skipped
+        parts = []
+        if skipped:
+            parts.append(f"{skipped} skipped")
+        if processed:
+            parts.append(f"{processed} left in Processed")
+        if not parts:
+            return ""
+        return " " + ", ".join(parts) + ". Use Skipped files for the list."
+
+    def _release_items(self) -> None:
+        """Drop pixel arrays before the list is thrown away so a big batch can be freed."""
+
+        for item in self.items:
+            item.page.image_bgr = None
+            result = item.result
+            if result is None:
+                continue
+            result.original_bgr = None
+            result.oriented_bgr = None
+            result.processed_bgr = None
+            result.photo_bgr = None
+            result.photo_source_bgr = None
+        self.items.clear()
+
+    def _update_batch_controls(self) -> None:
+        if not hasattr(self, "batch_label"):
+            return
+        total = len(self._entries)
+        count = batch_count(total)
+        if total == 0:
+            self.batch_label.setText(
+                "Open a folder. Files open in batches of 20 so a large folder does not load all at once."
+            )
+        else:
+            self.batch_label.setText(batch_status(total, self._batch_index))
+        busy = self._worker is not None
+        self.prev_batch.setEnabled(not busy and self._batch_index > 0)
+        self.next_batch.setEnabled(not busy and self._batch_index + 1 < count)
+        self.skipped_button.setEnabled(
+            bool(self._skipped_result.skipped) or self._skipped_result.processed_skipped > 0
+        )
 
     def _page_loaded(self, run_id: int, page: LoadedPage) -> None:
         if run_id != self._run_id:
+            return
+        try:
+            removed_key = (str(page.source_path.resolve()), page.page_index)
+        except OSError:
+            removed_key = (str(page.source_path), page.page_index)
+        if removed_key in self._removed:
             return
         item = BatchItem(page=page, settings=self._global_settings())
         if page.error:
@@ -664,8 +914,11 @@ class MainWindow(QMainWindow):
                 needs_type_review=False,
             )
         self.items.append(item)
-        self._refresh_table()
-        self._fill_preview_all()
+        row = len(self.items) - 1
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self.items))
+        self._refresh_row(row)
+        self.table.blockSignals(False)
 
     def _process(self, only_selected: bool) -> None:
         if self._worker is not None:
@@ -1335,10 +1588,10 @@ class MainWindow(QMainWindow):
         self._refresh_table()
         self._mark_aadhaar_order()
         if keep:
-            self.status_label.setText("Every row is checked. Export will include them.")
+            self.status_label.setText("Every row in this batch is checked. Export will include them.")
         else:
             self.status_label.setText(
-                "Every Keep box is cleared. Export will skip these rows. The files stay in the list."
+                "Every Keep box in this batch is cleared. Export will skip these rows. The files stay in the list."
             )
 
     def _type_changed(self, row: int, combo: QComboBox) -> None:
@@ -1369,6 +1622,12 @@ class MainWindow(QMainWindow):
     def _remove_selected(self) -> None:
         if not 0 <= self._selected < len(self.items):
             return
+        page = self.items[self._selected].page
+        try:
+            removed_key = (str(page.source_path.resolve()), page.page_index)
+        except OSError:
+            removed_key = (str(page.source_path), page.page_index)
+        self._removed.add(removed_key)
         del self.items[self._selected]
         self._selected = -1
         self._refresh_table()
@@ -1399,16 +1658,29 @@ class MainWindow(QMainWindow):
         self.status_label.setText(message)
 
     def _start_worker(self, worker) -> None:
+        previous = self._worker
+        if previous is not None and previous is not worker:
+            previous.requestInterruption()
+            previous.wait(1500)
         self._worker = worker
         self.process_button.setEnabled(False)
         self.export_button.setEnabled(False)
+        self._update_batch_controls()
         worker.finished.connect(self._worker_finished)
         worker.start()
 
     def _worker_finished(self) -> None:
+        if self.sender() is not self._worker:
+            return
         self._worker = None
         self.process_button.setEnabled(True)
         self.export_button.setEnabled(True)
+        pending = self._pending_scan
+        self._pending_scan = None
+        if pending is not None:
+            self._apply_scan(pending[0], pending[1])
+            return
+        self._update_batch_controls()
 
     def closeEvent(self, event) -> None:
         if self._worker is not None:

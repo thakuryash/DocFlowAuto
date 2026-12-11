@@ -7,7 +7,7 @@ from pathlib import Path
 from DocFLowAuto.config import Profile, load_app_config
 from DocFLowAuto.duplicates import mark_duplicates
 from DocFLowAuto.export import export_batch
-from DocFLowAuto.files import iter_input_files
+from DocFLowAuto.files import describe_skips, scan_inputs
 from DocFLowAuto.loader import load_file
 from DocFLowAuto.models import DocumentType, PageResult, ProcessSettings
 from DocFLowAuto.pipeline import process_page
@@ -26,7 +26,10 @@ def run_folder(
         settings = settings or loaded_settings
         profiles = profiles or loaded_profiles
     output_dir = Path(output) if output is not None else folder / "Processed"
-    files = iter_input_files([folder])
+    scanned = scan_inputs([folder])
+    files = scanned.accepted
+    if scanned.skipped or scanned.processed_skipped:
+        print(describe_skips(scanned))
     if not files:
         print("No supported documents were found in that folder.")
         return 1

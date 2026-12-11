@@ -138,6 +138,9 @@ def test_window_opens_offscreen() -> None:
     assert window.photo_tab.canvas_zoom_label.text() == "Canvas Zoom"
     assert window.wordart_tab.canvas_zoom_label.text() == "Canvas Zoom"
     assert window.photo_canvas.minimumHeight() >= 400
+    assert window.process_button.text() == "Process batch"
+    assert window.next_batch.text() == "Next batch"
+    assert "batches of 20" in window.batch_label.text()
     window.close()
     app.processEvents()
 
