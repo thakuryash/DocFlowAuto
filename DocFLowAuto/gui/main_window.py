@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QGridLayout,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -95,6 +96,42 @@ class Section(QWidget):
         self.toggle.setText(("Hide  " if opened else "Show  ") + self._title)
 
 
+class FitLabel(QLabel):
+    """Draw one picture as large as the space allows, without changing its shape.
+
+    The source stays at full preview size. Resizing the tab only changes the
+    copy on screen, so maximize means "use this window" rather than a new one.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._source = QPixmap()
+        self._drawn = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(240, 240)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setStyleSheet("background: #ffffff;")
+
+    def set_source(self, pixmap: QPixmap) -> None:
+        self._source = pixmap
+        self._drawn = None
+        self._rescale()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._rescale()
+
+    def _rescale(self) -> None:
+        if self._source.isNull() or self.width() < 2 or self.height() < 2:
+            return
+        size = self.size()
+        if self._drawn == size:
+            return
+        self._drawn = size
+        scaled = self._source.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        super().setPixmap(scaled)
+
+
 @dataclass
 class BatchItem:
     page: LoadedPage
@@ -125,6 +162,7 @@ class MainWindow(QMainWindow):
         self._removed: set[tuple[str, int]] = set()
         self._building = False
         self._reprocess_buttons: list[QPushButton] = []
+        self._preview_focus: int | None = None
         self.one_page_on = False
         self.aadhaar_page = None
         self._build(defaults)
@@ -302,9 +340,14 @@ class MainWindow(QMainWindow):
     def _preview_all_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        note = QLabel("Every page in this batch, after processing. Click a page to edit it. Nothing is exported from here.")
+        self.preview_stack = QStackedWidget()
+        grid_page = QWidget()
+        grid_layout = QVBoxLayout(grid_page)
+        note = QLabel(
+            "Processed pages in this batch. Maximize opens one large in this tab. Nothing is exported from here."
+        )
         note.setWordWrap(True)
-        layout.addWidget(note)
+        grid_layout.addWidget(note)
         self.preview_grid = QGridLayout()
         self.preview_grid.setSpacing(12)
         host = QWidget()
@@ -313,7 +356,30 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(host)
-        layout.addWidget(scroll, stretch=1)
+        grid_layout.addWidget(scroll, stretch=1)
+        viewer = QWidget()
+        viewer_layout = QVBoxLayout(viewer)
+        bar = QHBoxLayout()
+        back = QPushButton("Back to all pages")
+        back.clicked.connect(self._close_preview)
+        self.preview_prev = QPushButton("Previous")
+        self.preview_next = QPushButton("Next")
+        self.preview_prev.clicked.connect(lambda: self._step_preview(-1))
+        self.preview_next.clicked.connect(lambda: self._step_preview(1))
+        self.preview_edit = QPushButton("Edit this page")
+        self.preview_edit.clicked.connect(self._edit_maximized)
+        for button in (back, self.preview_prev, self.preview_next, self.preview_edit):
+            bar.addWidget(button)
+        bar.addStretch(1)
+        viewer_layout.addLayout(bar)
+        self.preview_caption = QLabel("")
+        self.preview_caption.setWordWrap(True)
+        viewer_layout.addWidget(self.preview_caption)
+        self.preview_fit = FitLabel()
+        viewer_layout.addWidget(self.preview_fit, stretch=1)
+        self.preview_stack.addWidget(grid_page)
+        self.preview_stack.addWidget(viewer)
+        layout.addWidget(self.preview_stack, stretch=1)
         self._fill_preview_all()
         return page
 
@@ -611,6 +677,9 @@ class MainWindow(QMainWindow):
         self._set_actions_enabled(True)
         self.one_page_on = False
         self.aadhaar_page = None
+        self._preview_focus = None
+        if hasattr(self, "preview_stack"):
+            self.preview_stack.setCurrentIndex(0)
         self._fill_preview_all()
 
     def _tab_changed(self, _index: int) -> None:
@@ -620,10 +689,14 @@ class MainWindow(QMainWindow):
     def _fill_preview_all(self) -> None:
         if not hasattr(self, "preview_grid"):
             return
+        if self._preview_focus is not None:
+            self._show_maximized(self._preview_focus)
+            return
         while self.preview_grid.count():
             item = self.preview_grid.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()
         if not self.items and self.aadhaar_page is None:
             empty = QLabel("Open a folder. This tab shows the batch on screen, not the whole folder.")
@@ -653,6 +726,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(picture)
         layout.addWidget(QLabel("Aadhaar one page"))
         layout.addWidget(QLabel("Front on top, back on the bottom. Not exported yet."))
+        maximize = QPushButton("Maximize")
+        maximize.clicked.connect(lambda: self._show_maximized(-1))
+        layout.addWidget(maximize)
         return card
 
     def _preview_card(self, index: int, item: BatchItem) -> QWidget:
@@ -681,10 +757,80 @@ class MainWindow(QMainWindow):
         layout.addWidget(QLabel(f"Page {item.page.page_index + 1} · {display_name(document_type, self.profiles)} · {status}"))
         if result is not None and result.photo_bgr is not None:
             layout.addWidget(QLabel("Passport photo is ready"))
+        if result is not None and result.processed_bgr is not None:
+            maximize = QPushButton("Maximize")
+            maximize.clicked.connect(lambda _checked=False, row=index: self._show_maximized(row))
+            layout.addWidget(maximize)
         open_button = QPushButton("Edit this page")
         open_button.clicked.connect(lambda _checked=False, row=index: self._open_for_edit(row))
         layout.addWidget(open_button)
         return card
+
+    def _preview_sequence(self) -> list[int]:
+        """Aadhaar first, then each page that already has a processed image."""
+
+        sequence: list[int] = []
+        if self.aadhaar_page is not None:
+            sequence.append(-1)
+        for index, item in enumerate(self.items):
+            if item.result is not None and item.result.processed_bgr is not None:
+                sequence.append(index)
+        return sequence
+
+    def _show_maximized(self, index: int) -> None:
+        """Replace the preview grid with one large page. The window stays the same."""
+
+        if not hasattr(self, "preview_stack"):
+            return
+        image, caption = self._maximized_content(index)
+        if image is None:
+            self._close_preview()
+            return
+        self._preview_focus = index
+        self.preview_caption.setText(caption)
+        self.preview_fit.set_source(bgr_to_pixmap(image, 2400))
+        sequence = self._preview_sequence()
+        position = sequence.index(index) if index in sequence else -1
+        self.preview_prev.setEnabled(position > 0)
+        self.preview_next.setEnabled(0 <= position < len(sequence) - 1)
+        self.preview_edit.setEnabled(index >= 0)
+        self.preview_stack.setCurrentIndex(1)
+
+    def _maximized_content(self, index: int):
+        if index == -1:
+            if self.aadhaar_page is None:
+                return None, ""
+            return self.aadhaar_page, "Aadhaar one page. Front on top, back on the bottom."
+        if not 0 <= index < len(self.items):
+            return None, ""
+        item = self.items[index]
+        result = item.result
+        if result is None or result.processed_bgr is None:
+            return None, ""
+        caption = (
+            f"{item.page.source_path.name} · Page {item.page.page_index + 1} · "
+            f"{display_name(result.document_type, self.profiles)} · {result.status.value}"
+        )
+        return result.processed_bgr, caption
+
+    def _step_preview(self, delta: int) -> None:
+        sequence = self._preview_sequence()
+        if self._preview_focus not in sequence:
+            return
+        nxt = sequence.index(self._preview_focus) + delta
+        if 0 <= nxt < len(sequence):
+            self._show_maximized(sequence[nxt])
+
+    def _close_preview(self) -> None:
+        self._preview_focus = None
+        if hasattr(self, "preview_stack"):
+            self.preview_stack.setCurrentIndex(0)
+        self._fill_preview_all()
+
+    def _edit_maximized(self) -> None:
+        if self._preview_focus is None or self._preview_focus < 0:
+            return
+        self._open_for_edit(self._preview_focus)
 
     def _open_for_edit(self, row: int) -> None:
         if not 0 <= row < len(self.items):

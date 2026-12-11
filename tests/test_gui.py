@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from DocFLowAuto.gui.main_window import MainWindow
 
@@ -117,6 +117,51 @@ def test_aadhaar_one_page_previews_before_export() -> None:
     assert window.aadhaar_page.shape[0] > front.shape[0]
     assert window.tabs.tabText(window.tabs.currentIndex()) == "Preview all"
     assert window.preview_grid.count() == 3
+    window.close()
+    app.processEvents()
+
+
+def test_preview_maximize_opens_in_the_same_tab() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    from DocFLowAuto.gui.main_window import BatchItem
+    from DocFLowAuto.models import LoadedPage, PageResult, ProcessSettings
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    window.resize(1000, 760)
+    processed = np.full((420, 300, 3), (20, 80, 140), np.uint8)
+    other = np.full((200, 160, 3), (180, 40, 40), np.uint8)
+    raw = np.full((30, 30, 3), 10, np.uint8)
+
+    def item(name: str, image, ready):
+        page = LoadedPage(Path(name), 0, raw, "a" * 64, None)
+        result = PageResult(source_path=page.source_path, processed_bgr=image) if ready else None
+        return BatchItem(page=page, settings=ProcessSettings(), result=result)
+
+    window.items = [item("first.jpg", processed, True), item("plain.jpg", None, False), item("second.jpg", other, True)]
+    window.tabs.setCurrentIndex(1)
+    app.processEvents()
+    labels = [button.text() for button in window.preview_stack.findChildren(QPushButton)]
+    assert labels.count("Maximize") == 2
+    window._show_maximized(1)
+    assert window.preview_stack.currentIndex() == 0
+    window._show_maximized(0)
+    app.processEvents()
+    assert window.preview_stack.currentIndex() == 1
+    assert window.tabs.currentIndex() == 1
+    assert "first.jpg" in window.preview_caption.text()
+    assert window.preview_fit.pixmap() is not None
+    assert not window.preview_fit.pixmap().isNull()
+    assert window.preview_prev.isEnabled() is False
+    window.preview_next.click()
+    assert window._preview_focus == 2
+    assert "second.jpg" in window.preview_caption.text()
+    window._close_preview()
+    assert window.preview_stack.currentIndex() == 0
     window.close()
     app.processEvents()
 
