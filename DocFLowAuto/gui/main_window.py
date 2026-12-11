@@ -124,6 +124,7 @@ class MainWindow(QMainWindow):
         self._selected = -1
         self._removed: set[tuple[str, int]] = set()
         self._building = False
+        self._reprocess_buttons: list[QPushButton] = []
         self.one_page_on = False
         self.aadhaar_page = None
         self._build(defaults)
@@ -160,11 +161,20 @@ class MainWindow(QMainWindow):
         add_button.clicked.connect(self._choose_files)
         self.process_button = QPushButton("Process batch")
         self.process_button.clicked.connect(lambda: self._process(only_selected=False))
+        self.reprocess_button = self._reprocess_button()
         self.export_button = QPushButton("Export")
         self.export_button.clicked.connect(self._export)
         output_button = QPushButton("Open output folder")
         output_button.clicked.connect(self._open_output)
-        for button in (open_button, new_button, add_button, self.process_button, self.export_button, output_button):
+        for button in (
+            open_button,
+            new_button,
+            add_button,
+            self.process_button,
+            self.reprocess_button,
+            self.export_button,
+            output_button,
+        ):
             row.addWidget(button)
         row.addStretch(1)
         return row
@@ -234,6 +244,14 @@ class MainWindow(QMainWindow):
     def _image_stage(self) -> QWidget:
         stage = QWidget()
         layout = QVBoxLayout(stage)
+        action_row = QHBoxLayout()
+        self.reprocess_stage = self._reprocess_button()
+        self.reprocess_stage.setMinimumHeight(36)
+        action_row.addWidget(self.reprocess_stage)
+        hint = QLabel("Applies the crop and page changes to the selected file.")
+        hint.setWordWrap(True)
+        action_row.addWidget(hint, stretch=1)
+        layout.addLayout(action_row)
         views = QSplitter(Qt.Orientation.Horizontal)
         views.setChildrenCollapsible(False)
         self.corner_canvas = EditCanvas()
@@ -304,6 +322,10 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(box)
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(8)
+        reprocess_row = QHBoxLayout()
+        reprocess_row.addWidget(self._reprocess_button())
+        reprocess_row.addStretch(1)
+        outer.addLayout(reprocess_row)
         actions = QGridLayout()
         actions.setHorizontalSpacing(8)
         actions.setVerticalSpacing(6)
@@ -369,14 +391,19 @@ class MainWindow(QMainWindow):
         self.grouping.addItem("One PDF per document type", "by_type")
         self.grouping.addItem("One PDF per file", "per_file")
         form.addRow("Page grouping", self.grouping)
-        reprocess = QPushButton("Reprocess selected")
-        reprocess.clicked.connect(lambda: self._process(only_selected=True))
-        reprocess.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        reprocess_row = QHBoxLayout()
-        reprocess_row.addWidget(reprocess)
-        reprocess_row.addStretch(1)
-        outer.addLayout(reprocess_row)
         return box
+
+    def _reprocess_button(self) -> QPushButton:
+        """One action, shown in more than one place so it stays in reach."""
+
+        button = QPushButton("Reprocess selected")
+        button.setToolTip("Apply the crop and page changes to the selected file.")
+        button.clicked.connect(self._reprocess_selected)
+        self._reprocess_buttons.append(button)
+        return button
+
+    def _reprocess_selected(self) -> None:
+        self._process(only_selected=True)
 
     def _picture_box(self) -> QWidget:
         self._building = True
@@ -581,6 +608,7 @@ class MainWindow(QMainWindow):
         self.photo_size.setText("")
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
+        self._set_actions_enabled(True)
         self.one_page_on = False
         self.aadhaar_page = None
         self._fill_preview_all()
@@ -1663,8 +1691,7 @@ class MainWindow(QMainWindow):
             previous.requestInterruption()
             previous.wait(1500)
         self._worker = worker
-        self.process_button.setEnabled(False)
-        self.export_button.setEnabled(False)
+        self._set_actions_enabled(False)
         self._update_batch_controls()
         worker.finished.connect(self._worker_finished)
         worker.start()
@@ -1673,14 +1700,21 @@ class MainWindow(QMainWindow):
         if self.sender() is not self._worker:
             return
         self._worker = None
-        self.process_button.setEnabled(True)
-        self.export_button.setEnabled(True)
+        self._set_actions_enabled(True)
         pending = self._pending_scan
         self._pending_scan = None
         if pending is not None:
             self._apply_scan(pending[0], pending[1])
             return
         self._update_batch_controls()
+
+    def _set_actions_enabled(self, enabled: bool) -> None:
+        if hasattr(self, "process_button"):
+            self.process_button.setEnabled(enabled)
+        if hasattr(self, "export_button"):
+            self.export_button.setEnabled(enabled)
+        for button in self._reprocess_buttons:
+            button.setEnabled(enabled)
 
     def closeEvent(self, event) -> None:
         if self._worker is not None:
