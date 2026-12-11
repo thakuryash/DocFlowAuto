@@ -6,6 +6,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QColor, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from DocFLowAuto.gui.main_window import MainWindow
@@ -138,3 +140,62 @@ def test_window_opens_offscreen() -> None:
     assert window.photo_canvas.minimumHeight() >= 400
     window.close()
     app.processEvents()
+
+
+def test_edit_page_crop_has_eight_handles_and_slides_the_photo() -> None:
+    """The batch editor uses the same crop gesture as Photo edit."""
+
+    app = QApplication.instance() or QApplication([])
+    from DocFLowAuto.gui.canvas import EditCanvas
+
+    canvas = EditCanvas()
+    canvas.mode = "rect"
+    canvas.resize(500, 400)
+    pixmap = QPixmap(400, 300)
+    pixmap.fill(QColor("#ffffff"))
+    canvas.set_image(pixmap, (400, 300))
+    canvas.set_rect((40, 30, 120, 90))
+    names = [name for name, _point in canvas._rect_handles()]
+    assert names == ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
+    for name, point in canvas._rect_handles():
+        assert canvas._hit_rect_handle(canvas._to_widget(point)) == name
+    east = canvas._to_widget(next(point for name, point in canvas._rect_handles() if name == "e"))
+    before = canvas._rect.normalized()
+    _mouse(canvas, QEvent.Type.MouseButtonPress, east.x(), east.y())
+    _mouse(canvas, QEvent.Type.MouseMove, east.x() + 30, east.y())
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, east.x() + 30, east.y())
+    assert canvas._rect.width() == before.width() + 30
+    assert canvas._rect.x() == before.x()
+    anchor = canvas._to_widget(canvas._rect.topLeft())
+    center = canvas._to_widget(canvas._rect.center())
+    _mouse(canvas, QEvent.Type.MouseButtonPress, center.x(), center.y())
+    _mouse(canvas, QEvent.Type.MouseMove, center.x() + 24, center.y() + 12)
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, center.x() + 24, center.y() + 12)
+    slid = canvas._to_widget(canvas._rect.topLeft())
+    assert slid.x() == anchor.x()
+    assert slid.y() == anchor.y()
+    assert canvas._rect.x() == before.x() - 24
+
+    canvas.mode = "corners"
+    canvas.set_corners(((10, 10), (200, 10), (200, 150), (10, 150)))
+    top = canvas._to_widget(QPointF(105, 10))
+    assert canvas._hit_corner_handle(top) == "e0"
+    _mouse(canvas, QEvent.Type.MouseButtonPress, top.x(), top.y())
+    _mouse(canvas, QEvent.Type.MouseMove, top.x(), top.y() + 20)
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, top.x(), top.y() + 20)
+    assert canvas._corners[0].y() == 30
+    assert canvas._corners[1].y() == 30
+    assert canvas._corners[2].y() == 150
+    app.processEvents()
+
+
+def _mouse(widget, kind, x: float, y: float) -> None:
+    event = QMouseEvent(
+        kind,
+        QPointF(x, y),
+        QPointF(x, y),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(widget, event)

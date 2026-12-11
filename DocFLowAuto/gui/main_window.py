@@ -212,10 +212,10 @@ class MainWindow(QMainWindow):
         self.photo_canvas.mode = "rect"
         self.photo_canvas.setMinimumSize(480, 420)
         self.photo_canvas.rect_edited.connect(self._rect_edited)
-        corners = self._labeled("Page corners", self.corner_canvas)
+        corners = self._labeled("Page corners — drag a handle, or drag the photo to move it", self.corner_canvas)
         corners.setMaximumWidth(340)
         views.addWidget(corners)
-        views.addWidget(self._labeled("Drag the blue box to crop the photograph", self.photo_canvas))
+        views.addWidget(self._labeled("Photograph — drag a handle to crop, or drag the photo to move it", self.photo_canvas))
         views.setStretchFactor(0, 1)
         views.setStretchFactor(1, 3)
         layout.addWidget(views, stretch=1)
@@ -451,7 +451,9 @@ class MainWindow(QMainWindow):
     def _labeled(self, title: str, widget: QWidget) -> QWidget:
         wrap = QWidget()
         layout = QVBoxLayout(wrap)
-        layout.addWidget(QLabel(title))
+        heading = QLabel(title)
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
         layout.addWidget(widget)
         return wrap
 
