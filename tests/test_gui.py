@@ -242,6 +242,37 @@ def test_edit_page_crop_has_eight_handles_and_slides_the_photo() -> None:
     app.processEvents()
 
 
+def test_zoom_lens_shows_only_while_a_crop_handle_is_dragged() -> None:
+    app = QApplication.instance() or QApplication([])
+    from DocFLowAuto.gui.canvas import EditCanvas
+
+    canvas = EditCanvas()
+    canvas.mode = "rect"
+    canvas.resize(500, 400)
+    canvas.show()
+    pixmap = QPixmap(400, 300)
+    pixmap.fill(QColor("#c47a3a"))
+    canvas.set_image(pixmap, (400, 300))
+    canvas.set_rect((40, 30, 120, 90))
+    assert canvas._lens_center() is None
+    corner = canvas._to_widget(next(point for name, point in canvas._rect_handles() if name == "nw"))
+    _mouse(canvas, QEvent.Type.MouseButtonPress, corner.x(), corner.y())
+    canvas.grab()
+    center = canvas._lens_center()
+    assert center is not None
+    box = canvas._lens_box(center)
+    assert box.width() == 132
+    assert canvas.rect().contains(box.toRect())
+    assert not box.contains(center)
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, corner.x(), corner.y())
+    assert canvas._lens_center() is None
+    middle = canvas._to_widget(canvas._rect.center())
+    _mouse(canvas, QEvent.Type.MouseButtonPress, middle.x(), middle.y())
+    assert canvas._lens_center() is None
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, middle.x(), middle.y())
+    app.processEvents()
+
+
 def _mouse(widget, kind, x: float, y: float) -> None:
     event = QMouseEvent(
         kind,

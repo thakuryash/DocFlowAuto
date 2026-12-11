@@ -16,6 +16,8 @@ from PySide6.QtWidgets import QWidget
 
 _HANDLES = ("nw", "n", "ne", "e", "se", "s", "sw", "w")
 _HANDLE_RADIUS = 10.0
+_LENS_DIAMETER = 132.0
+_LENS_ZOOM = 3.0
 
 
 class EditCanvas(QWidget):
@@ -114,6 +116,7 @@ class EditCanvas(QWidget):
             self._paint_corners(painter)
         if self.mode == "rect" and self._rect is not None:
             self._paint_rect(painter)
+        self._paint_lens(painter)
         painter.end()
 
     def _paint_corners(self, painter: QPainter) -> None:
@@ -149,6 +152,69 @@ class EditCanvas(QWidget):
         path.setFillRule(Qt.FillRule.OddEvenFill)
         painter.fillPath(path, QColor(28, 36, 48, 80))
 
+    def _lens_center(self) -> QPointF | None:
+        """The handle under the pointer. Panning the photo does not open the lens."""
+
+        if self._drag is None or self._drag == "pan":
+            return None
+        if self.mode == "rect" and self._rect is not None:
+            points = self._rect_handles()
+        elif self.mode == "corners" and len(self._corners) == 4:
+            points = self._corner_handles()
+        else:
+            return None
+        for name, point in points:
+            if name == self._drag:
+                return self._to_widget(point)
+        return None
+
+    def _lens_box(self, center: QPointF) -> QRectF:
+        """Keep the magnified circle beside the handle, inside the canvas."""
+
+        diameter = _LENS_DIAMETER
+        gap = 18.0
+        origin_x = center.x() - diameter - gap
+        origin_y = center.y() - diameter - gap
+        if origin_x < 8:
+            origin_x = center.x() + gap
+        if origin_y < 8:
+            origin_y = center.y() + gap
+        origin_x = min(max(origin_x, 8), max(8, self.width() - diameter - 8))
+        origin_y = min(max(origin_y, 8), max(8, self.height() - diameter - 8))
+        return QRectF(origin_x, origin_y, diameter, diameter)
+
+    def _paint_lens(self, painter: QPainter) -> None:
+        center = self._lens_center()
+        if center is None or self._pixmap.isNull():
+            return
+        lens = self._lens_box(center)
+        image_point = self._to_image(center)
+        width, height = self._image_size
+        if width <= 0 or height <= 0:
+            return
+        sample = _LENS_DIAMETER / _LENS_ZOOM
+        pixmap_x = image_point.x() / width * self._pixmap.width()
+        pixmap_y = image_point.y() / height * self._pixmap.height()
+        source = QRectF(pixmap_x - sample / 2, pixmap_y - sample / 2, sample, sample)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        clip = QPainterPath()
+        clip.addEllipse(lens)
+        painter.setClipPath(clip)
+        painter.fillRect(lens, QColor("#ffffff"))
+        painter.drawPixmap(lens, self._pixmap, source)
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor("#1f4b99"), 3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(lens)
+        mid = lens.center()
+        for color, width in (("#ffffff", 3), ("#1f4b99", 1)):
+            painter.setPen(QPen(QColor(color), width))
+            painter.drawLine(QPointF(mid.x() - 12, mid.y()), QPointF(mid.x() + 12, mid.y()))
+            painter.drawLine(QPointF(mid.x(), mid.y() - 12), QPointF(mid.x(), mid.y() + 12))
+        painter.restore()
+
     def _draw_handle(self, painter: QPainter, point: QPointF, edge: bool) -> None:
         painter.setPen(QPen(QColor("#1f4b99"), 2))
         painter.setBrush(QColor("#ffffff"))
@@ -167,6 +233,8 @@ class EditCanvas(QWidget):
             self._drag = self._hit_corner_handle(event.position()) or "pan"
         else:
             self._drag = None
+        if self._lens_center() is not None:
+            self.update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag is None:
@@ -193,6 +261,7 @@ class EditCanvas(QWidget):
         if self._drag is None:
             return
         self._drag = None
+        self.update()
         if self.mode == "corners" and len(self._corners) == 4:
             self.corners_edited.emit(tuple((point.x(), point.y()) for point in self._corners))
         if self.mode == "rect" and self._rect is not None:
