@@ -87,8 +87,8 @@ def test_two_aadhaar_images_export_as_one_page(tmp_path: Path) -> None:
     )
     export_batch(pages, tmp_path / "out", settings)
     pdfs = list((tmp_path / "out" / "PDFs").glob("*.pdf"))
-    assert len(pdfs) == 1
-    document = pymupdf.open(pdfs[0])
+    assert sorted(path.name for path in pdfs) == ["ALLPDF.pdf", "Aadhaar_front_and_back.pdf"]
+    document = pymupdf.open(tmp_path / "out" / "PDFs" / "Aadhaar_front_and_back.pdf")
     assert document.page_count == 1
     assert len(list((tmp_path / "out" / "JPGs").glob("*.jpg"))) == 1
     preview = document[0].get_pixmap(matrix=pymupdf.Matrix(0.4, 0.4))
@@ -115,7 +115,7 @@ def test_two_kept_unknown_images_become_one_aadhaar_page(tmp_path: Path) -> None
     export_batch(pages, output, settings)
     pdfs = list((output / "PDFs").glob("*.pdf"))
     jpgs = list((output / "JPGs").glob("*.jpg"))
-    assert [path.name for path in pdfs] == ["Aadhaar_front_and_back.pdf"]
+    assert sorted(path.name for path in pdfs) == ["ALLPDF.pdf", "Aadhaar_front_and_back.pdf"]
     assert [path.name for path in jpgs] == ["Aadhaar_front_and_back.jpg"]
     assert pymupdf.open(pdfs[0]).page_count == 1
 
@@ -141,7 +141,8 @@ def test_extra_document_stays_out_of_the_aadhaar_page(tmp_path: Path) -> None:
         ProcessSettings(use_ocr=False, export_jpg=False, stack_aadhaar=True),
     )
     names = sorted(path.name for path in (tmp_path / "out" / "PDFs").glob("*.pdf"))
-    assert names == ["Aadhaar_front_and_back.pdf", "Bonafide.pdf"]
+    assert names == ["ALLPDF.pdf", "Aadhaar_front_and_back.pdf", "Bonafide.pdf"]
+    assert pymupdf.open(tmp_path / "out" / "PDFs" / "ALLPDF.pdf").page_count == 2
 
 
 def test_passport_edge_crop_is_what_gets_exported(tmp_path: Path) -> None:

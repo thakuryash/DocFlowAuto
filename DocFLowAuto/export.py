@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+import pymupdf
 
 from DocFLowAuto.compress import build_pdf, fit_jpeg
 from DocFLowAuto.config import Profile, default_profiles, display_name
@@ -68,6 +69,7 @@ def export_batch(
     _assign_aadhaar_order(items, settings)
     _export_signed(items, pdf_dir, settings, profiles, sources, outputs, errors)
     _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, errors, reviews)
+    _export_all_pdf(items, pdf_dir, sources, outputs, reviews)
     _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, reviews)
     _export_photos(items, photo_dir, settings, sources, outputs, errors, reviews)
     return _records(items, profiles, outputs, errors, reviews)
@@ -148,6 +150,53 @@ def _export_pdf_groups(items, pdf_dir, settings, profiles, sources, outputs, err
             outputs[item.item_id].append({"path": relative, "bytes": written, "kind": "pdf"})
             if built.quality <= settings.min_jpeg_quality:
                 reviews[item.item_id].append("PDF is at the minimum JPEG quality. Check that the text is still readable.")
+
+
+def _export_all_pdf(items, pdf_dir, sources, outputs, reviews) -> None:
+    """Write PDFs/ALLPDF.pdf beside the individual files.
+
+    Each exported PDF keeps its own pages. This file is those pages in one
+    document, in filename order, so the folder has a single copy of the set.
+    It is not held to the portal size limit; the separate PDFs still are.
+    """
+
+    parts = sorted(
+        (path for path in pdf_dir.glob("*.pdf") if path.name != "ALLPDF.pdf"),
+        key=lambda path: path.name.lower(),
+    )
+    if not parts:
+        return
+    merged = pymupdf.open()
+    try:
+        for path in parts:
+            source = pymupdf.open(path)
+            try:
+                merged.insert_pdf(source)
+            finally:
+                source.close()
+        if merged.page_count == 0:
+            return
+        payload = merged.tobytes(garbage=4, deflate=True)
+    except Exception:
+        for item in items:
+            if item.processed_bgr is not None or item.signed_pdf:
+                reviews[item.item_id].append("ALLPDF.pdf could not be built. The separate PDFs were still written.")
+        return
+    finally:
+        merged.close()
+    destination = pdf_dir / "ALLPDF.pdf"
+    try:
+        written = write_export_bytes(destination, payload, sources, max(len(payload), 1))
+    except ExportError as exc:
+        for item in items:
+            reviews[item.item_id].append(f"ALLPDF.pdf was not written. {exc}")
+        return
+    relative = "PDFs/ALLPDF.pdf"
+    owners = [item.item_id for item in items if item.item_id in outputs or item.signed_pdf]
+    if not owners:
+        owners = [item.item_id for item in items if item.processed_bgr is not None]
+    for item_id in owners:
+        outputs[item_id].append({"path": relative, "bytes": written, "kind": "pdf"})
 
 
 def _export_jpgs(items, jpg_dir, settings, profiles, sources, outputs, errors, reviews) -> None:

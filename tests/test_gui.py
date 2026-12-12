@@ -166,6 +166,39 @@ def test_preview_maximize_opens_in_the_same_tab() -> None:
     app.processEvents()
 
 
+def test_processed_page_starts_with_the_whole_picture() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    from DocFLowAuto.gui.main_window import BatchItem
+    from DocFLowAuto.models import LoadedPage, PageResult, ProcessSettings
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    image = np.full((80, 60, 3), 255, np.uint8)
+    page = LoadedPage(Path("scan.jpg"), 0, image, "e" * 64, None)
+    result = PageResult(
+        source_path=page.source_path,
+        oriented_bgr=image,
+        processed_bgr=image,
+        corners=((8, 8), (50, 8), (50, 70), (8, 70)),
+    )
+    item = BatchItem(page=page, settings=ProcessSettings(), result=result)
+    window._show_item(item)
+    xs = [point.x() for point in window.corner_canvas._corners]
+    ys = [point.y() for point in window.corner_canvas._corners]
+    assert min(xs) == 0 and max(xs) == 59
+    assert min(ys) == 0 and max(ys) == 79
+    assert window.photo_canvas._rect.getRect() == (0, 0, 60, 80)
+    assert item.settings.manual_corners is None
+    item.settings.manual_corners = ((1.0, 2.0), (10.0, 2.0), (10.0, 12.0), (1.0, 12.0))
+    window._show_item(item)
+    assert window.corner_canvas._corners[0].x() == 1
+    window.close()
+    app.processEvents()
+
+
 def test_window_opens_offscreen() -> None:
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
@@ -264,8 +297,11 @@ def test_zoom_lens_shows_only_while_a_crop_handle_is_dragged() -> None:
     assert box.width() == 132
     assert canvas.rect().contains(box.toRect())
     assert not box.contains(center)
+    saved = []
+    canvas.rect_edited.connect(lambda rect: saved.append(rect))
     _mouse(canvas, QEvent.Type.MouseButtonRelease, corner.x(), corner.y())
     assert canvas._lens_center() is None
+    assert saved == []
     middle = canvas._to_widget(canvas._rect.center())
     _mouse(canvas, QEvent.Type.MouseButtonPress, middle.x(), middle.y())
     assert canvas._lens_center() is None

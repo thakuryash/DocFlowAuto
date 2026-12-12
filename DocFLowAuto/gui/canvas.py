@@ -41,6 +41,7 @@ class EditCanvas(QWidget):
         self._rect: QRectF | None = None
         self._offset = QPointF()
         self._drag: str | None = None
+        self._moved = False
         self._last = QPointF()
 
     def set_image(self, pixmap: QPixmap, pixel_size: tuple[int, int]) -> None:
@@ -225,6 +226,7 @@ class EditCanvas(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self._pixmap.isNull():
             return
         self._last = event.position()
+        self._moved = False
         if self.mode == "rect":
             if self._rect is None:
                 self._rect = self._starter_rect()
@@ -243,6 +245,8 @@ class EditCanvas(QWidget):
         position = event.position()
         delta = position - self._last
         self._last = position
+        if abs(delta.x()) > 0.5 or abs(delta.y()) > 0.5:
+            self._moved = True
         if self.mode == "rect" and self._rect is not None:
             if self._drag == "pan":
                 self._pan_rect(delta.x(), delta.y())
@@ -260,8 +264,12 @@ class EditCanvas(QWidget):
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         if self._drag is None:
             return
+        moved = self._moved
         self._drag = None
+        self._moved = False
         self.update()
+        if not moved:
+            return
         if self.mode == "corners" and len(self._corners) == 4:
             self.corners_edited.emit(tuple((point.x(), point.y()) for point in self._corners))
         if self.mode == "rect" and self._rect is not None:

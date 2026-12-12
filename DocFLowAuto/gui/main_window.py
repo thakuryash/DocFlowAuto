@@ -1286,15 +1286,18 @@ class MainWindow(QMainWindow):
         source = result.oriented_bgr if result and result.oriented_bgr is not None else item.page.image_bgr
         if source is not None:
             self.corner_canvas.set_image(bgr_to_pixmap(source), (source.shape[1], source.shape[0]))
-            corners = result.corners if result else None
-            if corners is None:
+            # A previous automatic crop stays out of this marker. The box starts
+            # on the whole picture. Dragging it is what saves a manual crop.
+            # Process, without that drag, still uses the automatic page crop.
+            if item.settings.manual_corners:
+                corners = item.settings.manual_corners
+            else:
                 height, width = source.shape[:2]
-                pad_x, pad_y = width * 0.08, height * 0.08
                 corners = (
-                    (pad_x, pad_y),
-                    (width - pad_x, pad_y),
-                    (width - pad_x, height - pad_y),
-                    (pad_x, height - pad_y),
+                    (0.0, 0.0),
+                    (float(width - 1), 0.0),
+                    (float(width - 1), float(height - 1)),
+                    (0.0, float(height - 1)),
                 )
             self.corner_canvas.set_corners(corners)
         else:
@@ -1303,7 +1306,11 @@ class MainWindow(QMainWindow):
         processed = result.processed_bgr if result else None
         if processed is not None:
             self.photo_canvas.set_image(bgr_to_pixmap(processed), (processed.shape[1], processed.shape[0]))
-            self.photo_canvas.set_rect(result.photo_rect if result else None)
+            if item.settings.manual_photo_rect:
+                rect = item.settings.manual_photo_rect
+            else:
+                rect = (0, 0, int(processed.shape[1]), int(processed.shape[0]))
+            self.photo_canvas.set_rect(rect)
         else:
             self.photo_canvas.set_image(QPixmap(), (1, 1))
             self.photo_canvas.set_rect(None)

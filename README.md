@@ -10,7 +10,7 @@ Nothing is uploaded. There is no cloud API, no telemetry, and no automatic form 
 2. Press **Process batch**. That handles the files on screen, not the whole folder. Each page is classified, cropped, and shown next to the original. **Edit** is the working view: the file list is on the left, the crop is the large center, and **Picture** and **Page adjustments** collapse down the right side. **Preview all** shows the batch on screen before you export. **Maximize** on a processed page opens it large in that same tab. **Back to all pages** returns to the grid. **Previous** and **Next** move through the processed pages. Click **Edit this page** to jump back to it. Export a batch before you leave it if you need those files. The originals stay on disk.
 3. Correct anything the app was not sure about:
    - Choose the document type in the table. A page stays **Unknown** until a filename hint or a strong local keyword match is one-sided.
-   - On **Edit**, drag any of the eight handles to change a crop from a corner or a side. While a handle is moving, a round zoom lens appears beside it and shows that spot about three times larger. The lens goes away when you let go. Drag the photo itself to slide it under the crop. Do that for the page corners and for the photograph, then press **Reprocess selected**. That button is on the top bar, directly above the crop, and at the top of **Page adjustments**.
+   - On **Edit**, the crop box starts on the whole picture, even when this page was processed before. Drag a handle if you want a different crop. While a handle is moving, a round zoom lens appears beside it and shows that spot about three times larger. The lens goes away when you let go. Drag the photo itself to slide it under the crop. **Process batch** without that drag still uses the automatic page crop. Then press **Reprocess selected** when you did drag. That button is on the top bar, directly above the crop, and at the top of **Page adjustments**.
    - Rotate left or right if a page is still sideways.
 4. Uncheck **Keep** on a duplicate you do not want. **Select all** checks every row. **Remove all** clears every Keep box so export skips them. The rows stay in the list, and originals are never deleted.
 5. Use **Picture** when the passport crop is still wrong. Choose **Passport photo**, then set brightness, contrast, color amount, hue, and saturation. **Left**, **Right**, **Top**, and **Bottom** remove that many pixels from each edge. **Flip horizontal** and **Flip vertical** mirror it. **Resize** can stay on the original pixels, use a percent, or take a custom width and height. **Lock aspect ratio** keeps 35:45 while you type the width. The number under the photo is the JPEG size. Press **Apply picture** for the same tools on the whole page. **Compress** chooses **Document** (the portal limits) or **Web page** (a smaller file, long edge 1600, JPEG at most 100000 bytes, PDF at most 500000).
@@ -19,12 +19,14 @@ Nothing is uploaded. There is no cloud API, no telemetry, and no automatic form 
 
 ```
 Processed/
-  PDFs/    Aadhaar.pdf, Bonafide.pdf, Self_Declaration.pdf, Parivar_Register.pdf
+  PDFs/    Aadhaar.pdf, Bonafide.pdf, Self_Declaration.pdf, Parivar_Register.pdf, ALLPDF.pdf
   JPGs/    the same names as JPEG, when that option is on
   Photo/   Passport_Photo.jpg
   processing_report.json
   processing_report.csv
 ```
+
+`ALLPDF.pdf` is every exported PDF, in filename order, kept as its own pages inside one file. The separate PDFs stay next to it. Re-export replaces `ALLPDF.pdf` rather than adding another copy.
 
 The report lists the file name you chose, the page number, the document type, the measured output size, and warnings. It does not list identity numbers or the text read from the page.
 

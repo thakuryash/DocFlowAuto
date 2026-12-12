@@ -279,8 +279,10 @@ def test_signed_pdf_is_copied_unchanged(tmp_path: Path) -> None:
     result = process_page(loaded, _settings())
     records = export_batch([result], tmp_path / "out", _settings())
     written = list((tmp_path / "out" / "PDFs").glob("*.pdf"))
-    assert len(written) == 1
-    assert written[0].read_bytes() == original
+    copied = [path for path in written if path.name != "ALLPDF.pdf"]
+    assert len(copied) == 1
+    assert copied[0].read_bytes() == original
+    assert (tmp_path / "out" / "PDFs" / "ALLPDF.pdf").is_file()
     assert records[0].validation_status == "review"
 
 
@@ -368,7 +370,8 @@ def test_unknown_files_are_not_merged(tmp_path: Path) -> None:
         loaded = load_file(path)[0]
         items.append(process_page(loaded, _settings()))
     records = export_batch(items, tmp_path / "out", _settings(page_grouping="by_type"))
-    names = [path.name for path in (tmp_path / "out" / "PDFs").glob("*.pdf")]
-    assert len(names) == 2
+    names = sorted(path.name for path in (tmp_path / "out" / "PDFs").glob("*.pdf"))
+    assert names == ["ALLPDF.pdf", "Unknown_one.pdf", "Unknown_two.pdf"]
+    assert pymupdf.open(tmp_path / "out" / "PDFs" / "ALLPDF.pdf").page_count == 2
     assert all(record.validation_status in {"ok", "review"} for record in records)
     assert outputs == []
